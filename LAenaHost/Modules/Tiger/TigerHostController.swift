@@ -4,7 +4,7 @@ import Observation
 
 @MainActor
 @Observable
-final class HostController {
+final class TigerHostController {
     enum Status: Equatable {
         case stopped
         case starting
@@ -26,13 +26,18 @@ final class HostController {
     private static let enabledKey = "sharingEnabled"
 
     init() {
-        serviceName = Host.current().localizedName ?? "Mac"
+        // PadDesk와 같은 이름으로 알려야 iPad의 LAena가 한 기기로 묶어 보여줌
+        serviceName = HostInfo.computerName
         if let saved = UserDefaults.standard.string(forKey: Self.rootKey),
            FileManager.default.fileExists(atPath: saved) {
             rootURL = URL(fileURLWithPath: saved, isDirectory: true)
         } else {
             rootURL = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
         }
+    }
+
+    /// 앱이 준비되면 호출 (이전 설정이 켜짐이면 공유 시작)
+    func startIfEnabled() {
         if UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true {
             start()
         }

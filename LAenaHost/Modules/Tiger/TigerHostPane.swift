@@ -1,7 +1,7 @@
 import SwiftUI
 
-struct HostWindow: View {
-    @Environment(HostController.self) private var host
+struct TigerHostPane: View {
+    @Environment(TigerHostController.self) private var host
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,7 +52,7 @@ struct HostWindow: View {
 
                 Section {
                     Label {
-                        Text("같은 Wi‑Fi에 있는 iPad에서 Tiger connect를 열면 이 Mac이 자동으로 나타납니다. 같은 네트워크 밖에서는 접속할 수 없습니다.")
+                        Text("같은 Wi‑Fi에 있는 iPad에서 LAena의 Tiger를 열면 이 Mac이 자동으로 나타납니다. 같은 네트워크 밖에서는 접속할 수 없습니다.")
                             .foregroundStyle(.secondary)
                     } icon: {
                         Image(systemName: "wifi")
@@ -68,17 +68,10 @@ struct HostWindow: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(.orange.gradient)
-                Image(systemName: "photo.stack.fill")
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 48, height: 48)
+            HostModuleBadge(module: .tiger, size: 48)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("Tiger connect")
+                Text("사진 공유 · Tiger")
                     .font(.title2.weight(.semibold))
                 HStack(spacing: 6) {
                     Circle()

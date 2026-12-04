@@ -2,7 +2,8 @@ import SwiftUI
 import Combine
 import AppKit
 
-struct HostMenuView: View {
+/// PadDesk(원격 화면) 설정 패널. LAena Host 창의 'PadDesk' 항목에 들어갑니다.
+struct PadDeskHostPanel: View {
     @ObservedObject var server: HostServer
 
     @State private var editingPassword = false
@@ -10,13 +11,12 @@ struct HostMenuView: View {
     @State private var addresses: [String] = []
     @State private var localAddresses: [String] = []
     @State private var tailscaleAddresses: [String] = []
-    @State private var loginItem = false
     @State private var screenGranted = false
     @State private var accessibilityGranted = false
     @State private var copied = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             header
             Divider()
             connectionSection
@@ -28,11 +28,12 @@ struct HostMenuView: View {
             networkSection
             Divider()
             optionsSection
-            Divider()
-            footer
+            if server.connectedDevice != nil {
+                Divider()
+                Button("연결 끊기") { server.disconnectClient() }
+            }
         }
-        .padding(16)
-        .frame(width: 330)
+        .frame(maxWidth: 560, alignment: .leading)
         .onAppear(perform: refresh)
         // 권한·네트워크 상태를 주기적으로 다시 확인 (권한을 켜면 바로 반영)
         .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in refresh() }
@@ -43,7 +44,6 @@ struct HostMenuView: View {
         let groups = HostInfo.addressGroups()
         localAddresses = groups.local
         tailscaleAddresses = groups.tailscale
-        loginItem = LoginItem.isEnabled
         screenGranted = Permissions.screenRecording
         accessibilityGranted = Permissions.accessibility
     }
@@ -51,16 +51,15 @@ struct HostMenuView: View {
     // MARK: - 섹션
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "ipad.landscape")
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("PadDesk Host").font(.headline)
-                Text(HostInfo.computerName).font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 14) {
+            HostModuleBadge(module: .padDesk, size: 48)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("원격 화면 · PadDesk").font(.title2.weight(.semibold))
+                Text("iPad의 LAena에서 이 Mac을 보고 조작합니다").font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
         }
+        .padding(.bottom, 4)
     }
 
     @ViewBuilder
@@ -85,7 +84,7 @@ struct HostMenuView: View {
                     Label("실행 중 · iPad 연결 대기", systemImage: "circle.fill")
                         .labelStyle(StatusLabelStyle(color: .green))
                         .font(.subheadline.weight(.semibold))
-                    Text("iPad의 PadDesk 앱에 이 Mac이 자동으로 표시됩니다.")
+                    Text("iPad의 LAena에 이 Mac이 자동으로 표시됩니다.")
                         .font(.caption).foregroundStyle(.secondary)
                     if !addresses.isEmpty {
                         Text("직접 입력: \(addresses.joined(separator: ", ")) · 포트 \(String(port))")
@@ -206,28 +205,11 @@ struct HostMenuView: View {
 
     private var optionsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Toggle("로그인 시 자동 실행", isOn: Binding(
-                get: { loginItem },
-                set: { newValue in
-                    LoginItem.set(newValue)
-                    loginItem = LoginItem.isEnabled
-                }))
             Toggle("클립보드 공유 (Mac → iPad)", isOn: $server.syncClipboard)
             Toggle("잠자기 방지 (원격 접속 대기)", isOn: $server.keepAwake)
         }
         .toggleStyle(.switch)
         .controlSize(.small)
-    }
-
-    private var footer: some View {
-        HStack {
-            if server.connectedDevice != nil {
-                Button("연결 끊기") { server.disconnectClient() }
-            }
-            Spacer()
-            Button("종료") { NSApp.terminate(nil) }
-                .keyboardShortcut("q")
-        }
     }
 
     private func savePassword() {

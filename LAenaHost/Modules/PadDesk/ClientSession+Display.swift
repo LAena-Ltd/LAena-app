@@ -85,7 +85,7 @@ extension ClientSession {
         } catch {
             _ = CGRequestScreenCaptureAccess()   // 권한 창을 다시 띄움
             let message = "화면 캡처를 시작할 수 없습니다. Mac의 시스템 설정 > 개인정보 보호 및 보안 > "
-                + "화면 및 시스템 오디오 기록에서 PadDesk Host를 허용한 뒤 앱을 다시 실행하세요.\n(\(error.localizedDescription))"
+                + "화면 및 시스템 오디오 기록에서 LAena Host를 허용한 뒤 앱을 다시 실행하세요.\n(\(error.localizedDescription))"
             queue.async { self.sendError(message) }
             return
         }

@@ -1,19 +1,23 @@
 import SwiftUI
 import AppKit
 
+/// LAena Host: PadDesk(원격 화면)와 Tiger(사진 공유) 호스트를 합친 Mac 메뉴 막대 앱
 @main
-struct PadDeskHostApp: App {
-    @NSApplicationDelegateAdaptor(HostAppDelegate.self) private var appDelegate
+struct LAenaHostApp: App {
+    @NSApplicationDelegateAdaptor(LAenaHostAppDelegate.self) private var appDelegate
 
     var body: some Scene {
         // 실행하면 상태 창이 바로 뜸 (Dock 아이콘도 표시) → 켜졌는지 한눈에 확인
-        Window("PadDesk Host", id: "main") {
-            HostMenuView(server: appDelegate.server)
+        Window("LAena Host", id: "main") {
+            LAenaHostWindow(server: appDelegate.server)
+                .environment(appDelegate.photos)
+                .frame(minWidth: 720, minHeight: 560)
         }
-        .windowResizability(.contentSize)
+        .defaultSize(width: 860, height: 660)
 
         MenuBarExtra {
-            HostMenuView(server: appDelegate.server)
+            LAenaHostMenu(server: appDelegate.server)
+                .environment(appDelegate.photos)
         } label: {
             MenuBarIcon(server: appDelegate.server)
         }
@@ -31,11 +35,14 @@ private struct MenuBarIcon: View {
 }
 
 @MainActor
-final class HostAppDelegate: NSObject, NSApplicationDelegate {
+final class LAenaHostAppDelegate: NSObject, NSApplicationDelegate {
+    /// PadDesk: 화면 전송 + 입력
     let server = HostServer()
+    /// Tiger: 사진 폴더 공유
+    let photos = TigerHostController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // 이미 실행 중인 PadDesk Host가 있을 때:
+        // 이미 실행 중인 LAena Host가 있을 때:
         //  - 응용 프로그램 폴더의 정식 앱이면 이전 것을 종료하고 이어받음 (iPad 목록에 Mac이 2개 뜨는 문제 방지)
         //  - Xcode 빌드 등 다른 위치에서 실행된 앱이면 기존 연결을 끊지 않도록 스스로 종료
         let me = NSRunningApplication.current
@@ -43,7 +50,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
             .filter { $0.processIdentifier != me.processIdentifier }
         let isInstalledCopy = Bundle.main.bundlePath.hasPrefix("/Applications/")
         if !others.isEmpty && !isInstalledCopy {
-            NSLog("PadDesk Host: 다른 인스턴스가 실행 중이라 이 빌드는 종료합니다")
+            NSLog("LAena Host: 다른 인스턴스가 실행 중이라 이 빌드는 종료합니다")
             NSApp.terminate(nil)
             return
         }
@@ -57,6 +64,7 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(nanoseconds: 300_000_000)
             }
             self.server.start()
+            self.photos.startIfEnabled()
         }
 
         // 첫 실행 때만 권한 요청 창을 자동으로 띄움 (이후엔 창에서 상태 확인)
@@ -75,5 +83,6 @@ final class HostAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         server.shutdown()
+        photos.stop()
     }
 }

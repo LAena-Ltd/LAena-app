@@ -3,7 +3,12 @@ import Security
 
 /// 비밀번호를 키체인에 저장 (Mac: 호스트 비밀번호, iPad: Mac별 접속 비밀번호)
 enum KeychainStore {
+#if os(macOS)
+    /// LAena Host 전용. 예전 PadDesk Host가 만든 항목을 다른 앱이 읽으면 macOS가 로그인 키체인 암호를 물어보므로 따로 둠
+    private static let service = "LAena Host"
+#else
     private static let service = "PadDesk"
+#endif
 
     static func load(account: String) -> String? {
         let query: [CFString: Any] = [
