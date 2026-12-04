@@ -80,6 +80,12 @@ private struct DAMainView: View {
     @State private var confirmLogout = false
     /// 사이드바를 바꾸면서 바로 열 채널
     @State private var pendingChannel: String?
+    /// 열어 둔 채팅 탭 (채널 ID). 앱을 다시 켜도 유지
+    @AppStorage("discordAlt.openTabs") private var savedTabs = ""
+    @State private var tabs: [String] = []
+
+    /// 채팅만 보기 (서버·채널 목록과 LAena 탭 막대를 숨김)
+    private var focused: Bool { columns == .detailOnly }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -96,18 +102,62 @@ private struct DAMainView: View {
                 ContentUnavailableView("왼쪽에서 고르세요", systemImage: "sidebar.left")
             }
         } detail: {
-            if let channelId {
-                DAChatView(channelId: channelId)
-                    .id(channelId)
-            } else {
-                ContentUnavailableView("채널이나 대화를 고르세요", systemImage: "bubble.left.and.bubble.right")
+            VStack(spacing: 0) {
+                if !tabs.isEmpty {
+                    DAChatTabBar(tabs: tabs, selection: $channelId, onClose: close)
+                }
+                if let channelId {
+                    DAChatView(channelId: channelId)
+                        .id(channelId)
+                } else {
+                    ContentUnavailableView("채널이나 대화를 고르세요", systemImage: "bubble.left.and.bubble.right")
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        withAnimation { columns = focused ? .all : .detailOnly }
+                    } label: {
+                        Label(focused ? "목록 보기" : "채팅만 보기",
+                              systemImage: focused ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                }
             }
         }
         .tint(DAStyle.accent)
+        .toolbarVisibility(focused ? .hidden : .automatic, for: .tabBar)
         .task { client.connect() }
+        .onAppear {
+            if tabs.isEmpty {
+                tabs = savedTabs.split(separator: ",").map(String.init)
+                if channelId == nil { channelId = tabs.last }
+            }
+        }
         .onChange(of: sidebar) { _, _ in
-            channelId = pendingChannel
+            // 열린 채팅은 그대로 두고, 친구 탭에서 DM으로 넘어온 경우만 그 채팅을 엶
+            if let pendingChannel { channelId = pendingChannel }
             pendingChannel = nil
+        }
+        .onChange(of: channelId) { _, id in
+            if let id, !tabs.contains(id) { tabs.append(id) }
+        }
+        .onChange(of: tabs) { _, list in
+            savedTabs = list.joined(separator: ",")
+        }
+        .background {
+            // ⌘W: 지금 탭 닫기
+            Button("탭 닫기") { if let channelId { close(channelId) } }
+                .keyboardShortcut("w", modifiers: .command)
+                .hidden()
+        }
+    }
+
+    private func close(_ id: String) {
+        guard let index = tabs.firstIndex(of: id) else { return }
+        tabs.remove(at: index)
+        if channelId == id {
+            channelId = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)]
         }
     }
 
@@ -281,5 +331,98 @@ private struct DAGuildChannelsView: View {
             result.append(ChannelGroup(category: cat, channels: children.filter { $0.parentId == cat.id }.sorted(by: order)))
         }
         return result.filter { !$0.channels.isEmpty }
+    }
+}
+
+// MARK: - 채팅 탭 막대
+
+/// 열어 둔 채팅을 브라우저 탭처럼 보여 줌. 눌러서 이동, ✕로 닫기
+private struct DAChatTabBar: View {
+    @Environment(DiscordAltClient.self) private var client
+    let tabs: [String]
+    @Binding var selection: String?
+    let onClose: (String) -> Void
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(tabs, id: \.self) { id in
+                        tab(id)
+                            .id(id)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            }
+            .onChange(of: selection) { _, id in
+                if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+            }
+        }
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func tab(_ id: String) -> some View {
+        let selected = selection == id
+        let channel = client.channel(id)
+        return HStack(spacing: 6) {
+            Button {
+                selection = id
+            } label: {
+                HStack(spacing: 6) {
+                    icon(channel)
+                    Text(title(channel))
+                        .font(.subheadline.weight(selected ? .semibold : .regular))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: 200, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                withAnimation { onClose(id) }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(title(channel)) 탭 닫기")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(selected ? DAStyle.accent.opacity(0.18) : Color(.secondarySystemBackground))
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(selected ? DAStyle.accent.opacity(0.6) : .clear, lineWidth: 1)
+        }
+    }
+
+    @ViewBuilder
+    private func icon(_ channel: DAChannel?) -> some View {
+        if let channel, channel.kind == .dm, let user = channel.recipients?.first {
+            DAAvatar(user: user, size: 20)
+        } else if let channel, let gid = channel.guildId, let guild = client.guild(gid) {
+            DAGuildIcon(guild: guild, size: 20)
+        } else {
+            Image(systemName: channel?.symbol ?? "bubble.left")
+                .font(.caption)
+                .frame(width: 20, height: 20)
+        }
+    }
+
+    private func title(_ channel: DAChannel?) -> String {
+        guard let channel else { return "불러오는 중…" }
+        switch channel.kind {
+        case .dm, .groupDM: return channel.title
+        default: return "#" + channel.title
+        }
     }
 }

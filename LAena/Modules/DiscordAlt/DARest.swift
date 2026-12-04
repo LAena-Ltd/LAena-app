@@ -27,6 +27,32 @@ struct DARest {
         try decode(try await send("POST", path, body: body))
     }
 
+    /// 파일과 함께 보내기 (multipart/form-data: payload_json + files[n])
+    func postMultipart<T: Decodable>(_ path: String, payload: [String: Any], files: [DAUpload]) async throws -> T {
+        let boundary = "LAena-\(UUID().uuidString)"
+        var body = Data()
+        func append(_ s: String) { body.append(Data(s.utf8)) }
+
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"payload_json\"\r\n")
+        append("Content-Type: application/json\r\n\r\n")
+        body.append(try JSONSerialization.data(withJSONObject: payload))
+        append("\r\n")
+
+        for (i, file) in files.enumerated() {
+            let name = file.filename.replacingOccurrences(of: "\"", with: "")
+            append("--\(boundary)\r\n")
+            append("Content-Disposition: form-data; name=\"files[\(i)]\"; filename=\"\(name)\"\r\n")
+            append("Content-Type: \(file.mimeType)\r\n\r\n")
+            body.append(file.data)
+            append("\r\n")
+        }
+        append("--\(boundary)--\r\n")
+
+        return try decode(try await send("POST", path, rawBody: body,
+                                         contentType: "multipart/form-data; boundary=\(boundary)"))
+    }
+
     /// 본문이 없는 응답 (204)
     func call(_ method: String, _ path: String, body: [String: Any]? = nil) async throws {
         _ = try await send(method, path, body: body)
@@ -36,7 +62,8 @@ struct DARest {
         do { return try DAJSON.decoder.decode(T.self, from: data) } catch { throw DAError.badResponse }
     }
 
-    private func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil) async throws -> Data {
+    private func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil,
+                      rawBody: Data? = nil, contentType: String? = nil) async throws -> Data {
         var comps = URLComponents(string: Self.base + path)!
         if !query.isEmpty { comps.queryItems = query }
         var req = URLRequest(url: comps.url!)
@@ -51,6 +78,11 @@ struct DARest {
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        if let rawBody {
+            req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+            req.httpBody = rawBody
+            req.timeoutInterval = 300
         }
 
         // 429(요청 과다)는 서버가 알려 준 시간만큼 기다렸다 다시 시도. 이걸 어기면 계정이 의심받기 쉬움

@@ -4,6 +4,8 @@ import SwiftUI
 /// iPad에서는 위쪽 탭 막대(사이드바로 펼칠 수 있음), iPhone에서는 아래쪽 탭 막대로 보입니다.
 struct LAenaRootView: View {
     @Environment(LAenaRouter.self) private var router
+    @AppStorage(LAenaChangelog.seenKey) private var seenVersion = ""
+    @State private var showWhatsNew = false
 
     var body: some View {
         @Bindable var router = router
@@ -33,6 +35,14 @@ struct LAenaRootView: View {
         .tabViewSidebarHeader {
             LAenaLockup(height: 24)
                 .padding(.vertical, 6)
+        }
+        .onAppear {
+            if LAenaChangelog.shouldShow(seen: seenVersion) { showWhatsNew = true }
+        }
+        .sheet(isPresented: $showWhatsNew, onDismiss: {
+            seenVersion = LAenaChangelog.currentVersion
+        }) {
+            LAenaWhatsNewView(asSheet: true)
         }
     }
 }

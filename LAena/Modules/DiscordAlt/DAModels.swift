@@ -18,7 +18,14 @@ enum DACDN {
     /// 해시가 `a_`로 시작하면 움직이는 이미지
     static func url(_ path: String, hash: String, size: Int) -> URL? {
         let ext = hash.hasPrefix("a_") ? "gif" : "png"
-        return URL(string: "\(base)/\(path)/\(hash).\(ext)?size=\(size)")
+        return URL(string: "\(base)/\(path)/\(hash).\(ext)?size=\(validSize(size))")
+    }
+
+    /// CDN은 정해진 크기만 받음 (120 같은 값은 400 오류) → 2의 거듭제곱으로 올림
+    static func validSize(_ size: Int) -> Int {
+        var s = 16
+        while s < size && s < 4096 { s *= 2 }
+        return s
     }
 }
 
@@ -85,7 +92,7 @@ struct DAGuild: Codable, Identifiable, Hashable {
     /// 배너가 없으면 초대 화면 배경(splash)
     func bannerURL(size: Int = 600) -> URL? {
         if let banner { return DACDN.url("banners/\(id)", hash: banner, size: size) }
-        if let splash { return URL(string: "\(DACDN.base)/splashes/\(id)/\(splash).png?size=\(size)") }
+        if let splash { return URL(string: "\(DACDN.base)/splashes/\(id)/\(splash).png?size=\(DACDN.validSize(size))") }
         return nil
     }
 
@@ -106,6 +113,8 @@ struct DAChannel: Codable, Identifiable, Hashable {
     var guildId: String?
     var topic: String?
     var recipients: [DAUser]?
+    /// 새 형식의 READY에서는 사용자 대신 ID만 옴 (`DAReady.users`에서 찾음)
+    var recipientIds: [String]?
     var lastMessageId: String?
     var icon: String?
 
@@ -264,6 +273,8 @@ struct DARelationship: Codable, Identifiable, Hashable {
     /// 1 친구, 2 차단, 3 받은 요청, 4 보낸 요청
     var type: Int
     var user: DAUser?
+    /// 새 형식의 READY에서는 user 대신 ID만 옴
+    var userId: String?
     var nickname: String?
 }
 
@@ -325,6 +336,8 @@ struct DAReady: Decodable {
     var user: DAUser
     var sessionId: String
     var resumeGatewayUrl: String?
+    /// 중복을 줄인 형식: 친구·DM 상대 정보가 여기에 한 번만 옴
+    var users: [DAUser]?
     var guilds: [DAGuild]?
     var privateChannels: [DAChannel]?
     var relationships: [DARelationship]?

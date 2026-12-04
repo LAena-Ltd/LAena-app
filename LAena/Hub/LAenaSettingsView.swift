@@ -19,6 +19,14 @@ struct LAenaSettingsView: View {
                     .padding(.vertical, 18)
                 }
 
+                Section {
+                    NavigationLink {
+                        LAenaWhatsNewView()
+                    } label: {
+                        Label("새로운 기능", systemImage: "sparkles")
+                    }
+                }
+
                 Section("화면") {
                     Picker("테마", selection: $appearance) {
                         ForEach(LAenaAppearance.allCases) { option in

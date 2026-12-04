@@ -27,6 +27,9 @@ final class DiscordAltClient {
     /// 더 이전 메시지가 없는 채널
     private(set) var reachedStart: Set<String> = []
 
+    /// 알고 있는 사용자 (READY·프로필에서 모음)
+    private(set) var users: [String: DAUser] = [:]
+
     private var gateway: DAGateway?
     private var profiles: [String: DAProfile] = [:]
 
@@ -92,12 +95,15 @@ final class DiscordAltClient {
 
         case .ready(let ready):
             me = ready.user
+            for u in ready.users ?? [] { users[u.id] = u }
+            for r in ready.relationships ?? [] { if let u = r.user { users[u.id] = u } }
+            for c in ready.privateChannels ?? [] { for u in c.recipients ?? [] { users[u.id] = u } }
             guilds = (ready.guilds ?? []).filter { $0.unavailable != true }
             channelsByGuild = [:]
             for g in guilds { if let ch = g.channels { channelsByGuild[g.id] = ch } }
-            privateChannels = ready.privateChannels ?? []
+            privateChannels = (ready.privateChannels ?? []).map(filled)
             sortPrivateChannels()
-            relationships = ready.relationships ?? []
+            relationships = (ready.relationships ?? []).map(filled)
             for p in ready.presences ?? [] { if let id = p.id { presences[id] = p } }
 
         case .readySupplemental(let sup):
@@ -133,7 +139,9 @@ final class DiscordAltClient {
         case .presence(let p):
             if let id = p.id { presences[id] = p }
 
-        case .relationshipAdd(let r):
+        case .relationshipAdd(let incoming):
+            let r = filled(incoming)
+            if let u = r.user { users[u.id] = u }
             if let i = relationships.firstIndex(where: { $0.id == r.id }) {
                 // 업데이트 이벤트에는 user가 빠져 있을 수 있음
                 var merged = r
@@ -146,13 +154,30 @@ final class DiscordAltClient {
         case .relationshipRemove(let id):
             relationships.removeAll { $0.id == id }
 
-        case .channelCreate(let ch):
+        case .channelCreate(let incoming):
+            let ch = filled(incoming)
             if ch.guildId == nil {
                 if !privateChannels.contains(where: { $0.id == ch.id }) { privateChannels.insert(ch, at: 0) }
             } else if let gid = ch.guildId {
                 channelsByGuild[gid, default: []].append(ch)
             }
         }
+    }
+
+    /// ID만 온 친구 정보를 사용자 목록에서 채움
+    private func filled(_ r: DARelationship) -> DARelationship {
+        var r = r
+        if r.user == nil { r.user = users[r.userId ?? r.id] }
+        return r
+    }
+
+    /// ID만 온 DM 상대 정보를 사용자 목록에서 채움
+    private func filled(_ c: DAChannel) -> DAChannel {
+        var c = c
+        if (c.recipients ?? []).isEmpty, let ids = c.recipientIds {
+            c.recipients = ids.compactMap { users[$0] }
+        }
+        return c
     }
 
     private func sortPrivateChannels() {
@@ -201,11 +226,23 @@ final class DiscordAltClient {
         }
     }
 
-    func send(_ text: String, channel id: String) async throws {
+    func send(_ text: String, channel id: String, files: [DAUpload] = []) async throws {
         guard let rest, let me else { return }
         let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty else { return }
+        guard !content.isEmpty || !files.isEmpty else { return }
         let nonce = DASnowflake.now()
+
+        if !files.isEmpty {
+            // 파일이 있으면 임시 메시지 없이 업로드가 끝난 뒤 표시
+            let sent: DAMessage = try await rest.postMultipart("/channels/\(id)/messages", payload: [
+                "content": content, "nonce": nonce, "tts": false, "flags": 0,
+                "attachments": files.enumerated().map { ["id": $0.offset, "filename": $0.element.filename] as [String: Any] },
+            ], files: files)
+            if messages[id] != nil, !(messages[id]?.contains { $0.id == sent.id } ?? false) {
+                messages[id]?.append(sent)
+            }
+            return
+        }
 
         // 보내는 동안 바로 보이도록 임시 메시지
         let pending = DAMessage(id: nonce, channelId: id, content: content, author: me, nonce: .string(nonce))
@@ -237,6 +274,7 @@ final class DiscordAltClient {
             URLQueryItem(name: "with_mutual_guilds", value: "true"),
         ])
         profiles[userId] = p
+        users[userId] = p.user
         return p
     }
 

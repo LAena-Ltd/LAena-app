@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 /// 채널·DM 채팅 화면
 struct DAChatView: View {
@@ -11,6 +12,11 @@ struct DAChatView: View {
     @State private var problem: String?
     @State private var profileUser: DAUser?
     @FocusState private var inputFocused: Bool
+    @State private var uploads: [DAUpload] = []
+    @State private var uploading = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showPhotos = false
+    @State private var showFiles = false
 
     private var channel: DAChannel? { client.channel(channelId) }
     private var list: [DAMessage] { client.messages[channelId] ?? [] }
@@ -90,8 +96,74 @@ struct DAChatView: View {
         return prev.author?.id == cur.author?.id && cur.date.timeIntervalSince(prev.date) < 7 * 60
     }
 
+    private var canSend: Bool {
+        !uploading && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !uploads.isEmpty)
+    }
+
     private var composer: some View {
+        VStack(spacing: 0) {
+            if !uploads.isEmpty {
+                DAUploadTray(uploads: $uploads)
+            }
+            if uploading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("파일 올리는 중…").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
+            inputRow
+        }
+        .background(.bar)
+        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls):
+                for url in urls {
+                    do { add(try DAUpload.from(fileURL: url)) } catch { problem = "\(url.lastPathComponent)을(를) 읽을 수 없습니다." }
+                }
+            case .failure(let error):
+                problem = error.localizedDescription
+            }
+        }
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoItems = []
+            Task {
+                for (i, item) in items.enumerated() {
+                    do {
+                        if let up = try await DAUpload.from(photo: item, index: i) { add(up) }
+                    } catch {
+                        problem = "사진을 불러오지 못했습니다."
+                    }
+                }
+            }
+        }
+    }
+
+    private func add(_ upload: DAUpload) {
+        guard uploads.count < 10 else {
+            problem = "한 번에 10개까지 보낼 수 있습니다."
+            return
+        }
+        uploads.append(upload)
+    }
+
+    private var inputRow: some View {
         HStack(alignment: .bottom, spacing: 10) {
+            Menu {
+                Button { showPhotos = true } label: { Label("사진·동영상", systemImage: "photo.on.rectangle") }
+                Button { showFiles = true } label: { Label("파일", systemImage: "folder") }
+            } label: {
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: 30))
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityLabel("첨부")
+            .disabled(uploading)
+
             TextField("\(channel.map { $0.kind == .dm ? "@" + $0.title : "#" + $0.title } ?? "")에 메시지 보내기",
                       text: $draft, axis: .vertical)
                 .lineLimit(1...6)
@@ -104,23 +176,31 @@ struct DAChatView: View {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 32))
             }
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(!canSend)
             .accessibilityLabel("보내기")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.bar)
     }
 
     private func send() {
+        guard canSend else { return }
+        if let big = uploads.first(where: { $0.data.count > DAUpload.sizeLimit }) {
+            problem = "\(big.filename)이(가) 10MB보다 큽니다 (\(big.sizeText)). 빼고 보내 주세요."
+            return
+        }
         let text = draft
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let files = uploads
         draft = ""
+        uploads = []
+        if !files.isEmpty { uploading = true }
         Task {
-            do { try await client.send(text, channel: channelId) } catch {
+            do { try await client.send(text, channel: channelId, files: files) } catch {
                 draft = text
+                uploads = files
                 problem = error.localizedDescription
             }
+            uploading = false
         }
     }
 }
