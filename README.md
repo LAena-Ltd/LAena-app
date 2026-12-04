@@ -35,10 +35,13 @@
 ## 빌드와 설치
 
 1. `LAena.xcodeproj`를 Xcode로 엽니다.
-2. **LAena Host** 스킴 → My Mac으로 실행
+2. **LAena Host (Mac)**: 터미널에서 아래 스크립트를 실행하면 서명해서 빌드하고 `응용 프로그램` 폴더에 설치한 뒤 실행합니다.
+   ```bash
+   Tools/install-host.sh
+   ```
    - 처음 실행하면 **화면 기록**과 **손쉬운 사용** 권한을 요청합니다. 켠 뒤 앱을 종료하고 다시 실행하세요.
-   - 계속 쓰려면 Products의 `LAena Host.app`을 `응용 프로그램` 폴더에 복사하고, 개요에서 `로그인 시 자동 실행`을 켜세요.
-   - 접속 비밀번호는 새로 만들어집니다(예전 PadDesk Host와 따로 저장). 메뉴 막대 패널에서 확인하세요.
+   - 개요에서 `로그인 시 자동 실행`을 켜 두면 편합니다. 예전 PadDesk Host·Tiger connect Host는 꺼 두세요.
+   - 접속 비밀번호는 새로 만들어집니다(예전 PadDesk Host와 따로 저장). 메뉴 막대의 독수리 아이콘을 누르면 보입니다.
 3. **LAena** 스킴 → iPad(또는 iPhone)로 실행
    - Signing & Capabilities의 Team은 본인 Apple ID(Personal Team)로. 번들 ID가 이미 쓰인다고 나오면 `com.mclusky0626.laena`의 가운데를 바꾸세요.
    - 무료 계정: iPad **설정 › 일반 › VPN 및 기기 관리**에서 개발자 앱 신뢰, 7일마다 다시 설치.
@@ -50,6 +53,13 @@
 ```bash
 Tools/build-check.sh
 ```
+
+## 디자인
+
+- 흑백 + 시스템 강조색 하나. 그라데이션·네온 효과는 쓰지 않습니다.
+- 카드·아이콘 타일·버튼은 Liquid Glass(iOS·macOS 26+), 이전 버전은 시스템 머티리얼.
+- 로고 원본은 `Branding/laena-logo-source.png`. `swift Tools/make-icons.swift`를 실행하면 배경을 지우고
+  앱 아이콘(iPad 라이트·다크·틴트, Mac), 앱 안 로고, 메뉴 막대 아이콘, 투명 로고 PNG(`Branding/`)를 다시 만듭니다.
 
 ## 폴더 구조
 
@@ -67,7 +77,8 @@ LAenaHost/             Mac 앱
 Shared/                양쪽 앱이 같이 쓰는 통신 규약 (PadDesk, Tiger)
 Config/                Info.plist, Mac 브리징 헤더(가상 디스플레이 비공개 API)
 Windows/               PadDesk Windows 호스트 (Rust, 별도 빌드 — Windows/README.md)
-Tools/                 아이콘 생성기, 빌드 확인 스크립트
+Branding/              로고 원본과 배경을 지운 로고 PNG
+Tools/                 아이콘 생성기, 빌드 확인, Mac 호스트 설치 스크립트
 ```
 
 ## 새 앱 합치기

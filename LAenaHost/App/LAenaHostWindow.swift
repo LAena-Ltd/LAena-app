@@ -75,18 +75,17 @@ private struct HostOverview: View {
     var body: some View {
         Form {
             Section {
-                HStack(spacing: 16) {
-                    Image(nsImage: NSApp.applicationIconImage)
-                        .resizable()
-                        .frame(width: 64, height: 64)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("LAena Host")
-                            .font(.title.weight(.bold))
-                        Text("\(HostInfo.computerName) · iPad의 LAena가 이 Mac을 자동으로 찾습니다")
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .center, spacing: 10) {
+                        HostLogo(height: 34)
+                        Text("Host")
+                            .font(.title2.weight(.regular))
                             .foregroundStyle(.secondary)
                     }
+                    Text("\(HostInfo.computerName) · iPad의 LAena가 이 Mac을 자동으로 찾습니다")
+                        .foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, 10)
             }
 
             if !legacy.isEmpty {

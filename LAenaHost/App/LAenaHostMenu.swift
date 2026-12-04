@@ -10,15 +10,16 @@ struct LAenaHostMenu: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable()
-                    .frame(width: 30, height: 30)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("LAena Host").font(.headline)
-                    Text(HostInfo.computerName).font(.caption).foregroundStyle(.secondary)
-                }
+            HStack(alignment: .center, spacing: 8) {
+                HostLogo(height: 18)
+                Text("Host")
+                    .font(.headline.weight(.regular))
+                    .foregroundStyle(.secondary)
                 Spacer()
+                Text(HostInfo.computerName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
             Divider()

@@ -25,33 +25,66 @@ enum HostModule: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .padDesk: "macbook.and.ipad"
-        case .tiger: "photo.stack.fill"
-        }
-    }
-
-    var colors: [Color] {
-        switch self {
-        case .padDesk: [Color(red: 0.16, green: 0.47, blue: 1.0), Color(red: 0.20, green: 0.78, blue: 0.95)]
-        case .tiger: [Color(red: 1.0, green: 0.55, blue: 0.16), Color(red: 1.0, green: 0.30, blue: 0.45)]
+        case .tiger: "photo.stack"
         }
     }
 }
 
-/// 서비스 아이콘 (둥근 사각형 + 심볼)
+// MARK: - 유리 재질 (macOS 26+는 Liquid Glass, 이전 버전은 머티리얼)
+
+extension View {
+    @ViewBuilder
+    func hostGlass<S: Shape>(in shape: S) -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular, in: shape)
+        } else {
+            self.background(.regularMaterial, in: shape)
+        }
+    }
+}
+
+/// 서비스 아이콘: 단색 심볼을 담은 유리 타일
 struct HostModuleBadge: View {
     let module: HostModule
     var size: CGFloat = 28
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-                .fill(LinearGradient(colors: module.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-            Image(systemName: module.symbol)
-                .font(.system(size: size * 0.46, weight: .semibold))
-                .foregroundStyle(.white)
+        Image(systemName: module.symbol)
+            .font(.system(size: size * 0.44, weight: .regular))
+            .foregroundStyle(.primary)
+            .frame(width: size, height: size)
+            .hostGlass(in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - 로고 (템플릿 이미지라 라이트/다크에 맞춰 색이 바뀜)
+
+struct HostLogo: View {
+    /// 독수리 마크 높이
+    var height: CGFloat = 20
+    var showsWordmark = true
+
+    var body: some View {
+        HStack(spacing: height * 0.4) {
+            Image("LAenaMark")
+                .renderingMode(.template)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(height: height)
+            if showsWordmark {
+                Image("LAenaWordmark")
+                    .renderingMode(.template)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(height: height * 0.62)
+            }
         }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        .foregroundStyle(.primary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("LAena")
     }
 }
 
@@ -62,7 +95,7 @@ struct HostStatusLine: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 8, height: 8)
+            Circle().fill(color).frame(width: 7, height: 7)
             Text(text)
                 .lineLimit(2)
         }

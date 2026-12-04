@@ -29,8 +29,9 @@ private struct MenuBarIcon: View {
     @ObservedObject var server: HostServer
 
     var body: some View {
-        Image(systemName: "ipad.landscape")
-            .symbolVariant(server.connectedDevice == nil ? .none : .fill)
+        // 독수리 마크 (템플릿). iPad가 연결돼 있으면 오른쪽 아래에 점
+        Image(server.connectedDevice == nil ? "MenuBarIcon" : "MenuBarIconActive")
+            .renderingMode(.template)
     }
 }
 
