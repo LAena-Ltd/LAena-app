@@ -14,6 +14,9 @@ struct LAenaApp: App {
     @State private var tigerSavedStore = SavedStore()
     @State private var tigerSaver = SaveCoordinator()
 
+    // Discord Alt
+    @State private var discordAlt = DiscordAltClient()
+
     var body: some Scene {
         WindowGroup {
             LAenaRootView()
@@ -22,6 +25,7 @@ struct LAenaApp: App {
                 .environment(tigerBrowser)
                 .environment(tigerSavedStore)
                 .environment(tigerSaver)
+                .environment(discordAlt)
                 .preferredColorScheme(appearance.colorScheme)
         }
     }

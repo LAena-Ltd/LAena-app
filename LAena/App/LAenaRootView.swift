@@ -21,6 +21,10 @@ struct LAenaRootView: View {
                 TigerRootView()
             }
 
+            Tab(LAenaModule.discordAlt.name, systemImage: LAenaModule.discordAlt.symbol, value: LAenaTab.discordAlt) {
+                DiscordAltRootView()
+            }
+
             Tab("설정", systemImage: "gearshape", value: LAenaTab.settings) {
                 LAenaSettingsView()
             }

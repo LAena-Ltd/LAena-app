@@ -228,9 +228,11 @@ private struct ModuleCard: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
-                StatusDot(color: deviceCount > 0 ? .green : Color(.tertiaryLabel),
-                          text: deviceCount > 0 ? "연결할 수 있는 기기 \(deviceCount)대" : "찾은 기기 없음")
-                    .padding(.top, 4)
+                if module.needsDevice {
+                    StatusDot(color: deviceCount > 0 ? .green : Color(.tertiaryLabel),
+                              text: deviceCount > 0 ? "연결할 수 있는 기기 \(deviceCount)대" : "찾은 기기 없음")
+                        .padding(.top, 4)
+                }
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")

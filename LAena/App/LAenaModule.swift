@@ -5,6 +5,7 @@ enum LAenaTab: String, Hashable, CaseIterable {
     case home
     case padDesk
     case tiger
+    case discordAlt
     case settings
 }
 
@@ -30,6 +31,8 @@ struct LAenaModule: Identifiable, Hashable {
     let iconAsset: String
     /// 앱 고유 색 (원래 아이콘에서 뽑은 색). 버튼 등 그 앱으로 가는 곳에 씀
     let color: Color
+    /// 주변 기기(Mac·PC)가 있어야 쓰는 앱인지
+    var needsDevice = true
 
     var id: LAenaTab { tab }
 
@@ -53,5 +56,16 @@ struct LAenaModule: Identifiable, Hashable {
         iconAsset: "TigerIcon",
         color: Color(red: 0.998, green: 0.568, blue: 0.131))   // #FE9021
 
-    static let all: [LAenaModule] = [.padDesk, .tiger]
+    static let discordAlt = LAenaModule(
+        tab: .discordAlt,
+        name: "Discord Alt",
+        title: "디스코드 부계정",
+        shortTitle: "부계",
+        summary: "공식 앱과 따로, 디스코드 부계정으로 서버·DM·친구를 봅니다.",
+        symbol: "bubble.left.and.bubble.right",
+        iconAsset: "DiscordAltIcon",
+        color: Color(red: 0.345, green: 0.396, blue: 0.949),   // #5865F2
+        needsDevice: false)
+
+    static let all: [LAenaModule] = [.padDesk, .tiger, .discordAlt]
 }

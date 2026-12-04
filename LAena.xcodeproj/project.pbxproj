@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXFileReference section */
-		B10000000000000000000001 /* LAena.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "LAena.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000000000000000000001 /* LAena.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LAena.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10000000000000000000002 /* LAena Host.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "LAena Host.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -97,10 +97,10 @@
 				A10000000000000000000001 /* LAena */,
 				A10000000000000000000003 /* Shared */,
 			);
-			name = "LAena";
+			name = LAena;
 			packageProductDependencies = (
 			);
-			productName = "LAena";
+			productName = LAena;
 			productReference = B10000000000000000000001 /* LAena.app */;
 			productType = "com.apple.product-type.application";
 		};

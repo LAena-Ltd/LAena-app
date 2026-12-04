@@ -1,0 +1,346 @@
+import Foundation
+
+// Discord API 데이터 모델 (필요한 필드만).
+// JSON은 snake_case → camelCase 변환으로 디코딩합니다 (`DAJSON.decoder`).
+// 서버 응답 형식이 바뀌어도 깨지지 않도록 거의 모든 필드를 옵셔널로 둡니다.
+
+enum DAJSON {
+    static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return d
+    }()
+}
+
+enum DACDN {
+    static let base = "https://cdn.discordapp.com"
+
+    /// 해시가 `a_`로 시작하면 움직이는 이미지
+    static func url(_ path: String, hash: String, size: Int) -> URL? {
+        let ext = hash.hasPrefix("a_") ? "gif" : "png"
+        return URL(string: "\(base)/\(path)/\(hash).\(ext)?size=\(size)")
+    }
+}
+
+/// Discord ID(snowflake)에서 만든 시각
+enum DASnowflake {
+    static let epoch: UInt64 = 1_420_070_400_000
+
+    static func date(_ id: String) -> Date {
+        guard let v = UInt64(id) else { return .distantPast }
+        return Date(timeIntervalSince1970: TimeInterval((v >> 22) + epoch) / 1000)
+    }
+
+    /// 메시지 전송용 nonce
+    static func now() -> String {
+        let ms = UInt64(Date().timeIntervalSince1970 * 1000)
+        return String((ms - epoch) << 22)
+    }
+}
+
+// MARK: - 사용자
+
+struct DAUser: Codable, Identifiable, Hashable {
+    let id: String
+    var username: String
+    var globalName: String?
+    var avatar: String?
+    var discriminator: String?
+    var banner: String?
+    var accentColor: Int?
+    var bot: Bool?
+
+    var displayName: String { globalName?.isEmpty == false ? globalName! : username }
+
+    func avatarURL(size: Int = 128) -> URL? {
+        if let avatar { return DACDN.url("avatars/\(id)", hash: avatar, size: size) }
+        let index = ((UInt64(id) ?? 0) >> 22) % 6
+        return URL(string: "\(DACDN.base)/embed/avatars/\(index).png")
+    }
+
+    func bannerURL(size: Int = 600) -> URL? {
+        banner.flatMap { DACDN.url("banners/\(id)", hash: $0, size: size) }
+    }
+}
+
+// MARK: - 서버
+
+struct DAGuild: Codable, Identifiable, Hashable {
+    let id: String
+    var name: String?
+    var icon: String?
+    var banner: String?
+    var splash: String?
+    var description: String?
+    var premiumTier: Int?
+    var channels: [DAChannel]?
+    var unavailable: Bool?
+
+    var displayName: String { name ?? "알 수 없는 서버" }
+
+    func iconURL(size: Int = 128) -> URL? {
+        icon.flatMap { DACDN.url("icons/\(id)", hash: $0, size: size) }
+    }
+
+    /// 배너가 없으면 초대 화면 배경(splash)
+    func bannerURL(size: Int = 600) -> URL? {
+        if let banner { return DACDN.url("banners/\(id)", hash: banner, size: size) }
+        if let splash { return URL(string: "\(DACDN.base)/splashes/\(id)/\(splash).png?size=\(size)") }
+        return nil
+    }
+
+    /// 아이콘이 없을 때 쓰는 머리글자
+    var initials: String {
+        displayName.split(separator: " ").prefix(3).compactMap(\.first).map(String.init).joined()
+    }
+}
+
+// MARK: - 채널
+
+struct DAChannel: Codable, Identifiable, Hashable {
+    let id: String
+    var type: Int
+    var name: String?
+    var position: Int?
+    var parentId: String?
+    var guildId: String?
+    var topic: String?
+    var recipients: [DAUser]?
+    var lastMessageId: String?
+    var icon: String?
+
+    enum Kind {
+        case text, dm, voice, groupDM, category, announcement, stage, forum, thread, other
+    }
+
+    var kind: Kind {
+        switch type {
+        case 0: .text
+        case 1: .dm
+        case 2: .voice
+        case 3: .groupDM
+        case 4: .category
+        case 5: .announcement
+        case 10, 11, 12: .thread
+        case 13: .stage
+        case 15, 16: .forum
+        default: .other
+        }
+    }
+
+    /// 채팅 화면을 열 수 있는 채널
+    var isTextLike: Bool { [.text, .dm, .groupDM, .announcement, .thread].contains(kind) }
+
+    var symbol: String {
+        switch kind {
+        case .text: "number"
+        case .announcement: "megaphone"
+        case .voice: "speaker.wave.2"
+        case .stage: "dot.radiowaves.left.and.right"
+        case .forum: "bubble.left.and.text.bubble.right"
+        case .thread: "text.bubble"
+        case .dm: "at"
+        case .groupDM: "person.2"
+        case .category: "folder"
+        case .other: "questionmark"
+        }
+    }
+
+    /// DM이면 상대 이름, 그룹 DM이면 이름이나 참가자 목록
+    var title: String {
+        if let name, !name.isEmpty { return name }
+        let names = (recipients ?? []).map(\.displayName)
+        return names.isEmpty ? "이름 없음" : names.joined(separator: ", ")
+    }
+}
+
+// MARK: - 메시지
+
+struct DAMessage: Codable, Identifiable, Hashable {
+    let id: String
+    var channelId: String
+    var content: String?
+    var author: DAUser?
+    var editedTimestamp: String?
+    var attachments: [DAAttachment]?
+    var embeds: [DAEmbed]?
+    var mentions: [DAUser]?
+    var stickerItems: [DAStickerItem]?
+    var type: Int?
+    var nonce: DANonce?
+
+    var date: Date { DASnowflake.date(id) }
+}
+
+/// nonce는 문자열이나 숫자로 옴
+enum DANonce: Codable, Hashable {
+    case string(String), int(Int64)
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let s = try? c.decode(String.self) { self = .string(s) } else { self = .int(try c.decode(Int64.self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .string(let s): try c.encode(s)
+        case .int(let i): try c.encode(i)
+        }
+    }
+
+    var stringValue: String {
+        switch self {
+        case .string(let s): s
+        case .int(let i): String(i)
+        }
+    }
+}
+
+struct DAAttachment: Codable, Identifiable, Hashable {
+    let id: String
+    var filename: String
+    var url: String
+    var proxyUrl: String?
+    var contentType: String?
+    var width: Int?
+    var height: Int?
+    var size: Int?
+
+    var isImage: Bool {
+        if let contentType { return contentType.hasPrefix("image/") }
+        return ["png", "jpg", "jpeg", "gif", "webp"].contains((filename as NSString).pathExtension.lowercased())
+    }
+
+    /// 주소에 만료 시간(ex=, is=, hm=)이 붙어 있어서 오래된 메시지는 다시 불러와야 함
+    var imageURL: URL? { URL(string: proxyUrl ?? url) }
+}
+
+struct DAEmbed: Codable, Hashable {
+    var type: String?
+    var title: String?
+    var description: String?
+    var url: String?
+    var color: Int?
+    var image: DAEmbedMedia?
+    var thumbnail: DAEmbedMedia?
+    var author: DAEmbedAuthor?
+    var provider: DAEmbedAuthor?
+}
+
+struct DAEmbedMedia: Codable, Hashable {
+    var url: String?
+    var proxyUrl: String?
+    var width: Int?
+    var height: Int?
+
+    var displayURL: URL? { URL(string: proxyUrl ?? url ?? "") }
+}
+
+struct DAEmbedAuthor: Codable, Hashable {
+    var name: String?
+    var url: String?
+}
+
+struct DAStickerItem: Codable, Identifiable, Hashable {
+    let id: String
+    var name: String
+    /// 1 PNG, 2 APNG, 3 Lottie, 4 GIF
+    var formatType: Int
+
+    var imageURL: URL? {
+        switch formatType {
+        case 3: nil   // Lottie는 아직 못 그림
+        case 4: URL(string: "https://media.discordapp.net/stickers/\(id).gif?size=160")
+        default: URL(string: "https://media.discordapp.net/stickers/\(id).png?size=160")
+        }
+    }
+}
+
+// MARK: - 친구와 상태
+
+struct DARelationship: Codable, Identifiable, Hashable {
+    let id: String
+    /// 1 친구, 2 차단, 3 받은 요청, 4 보낸 요청
+    var type: Int
+    var user: DAUser?
+    var nickname: String?
+}
+
+struct DAPresence: Codable, Hashable {
+    var user: DAPresenceUser?
+    var userId: String?
+    var status: String?
+    var activities: [DAActivity]?
+
+    var id: String? { userId ?? user?.id }
+}
+
+struct DAPresenceUser: Codable, Hashable {
+    let id: String
+}
+
+struct DAActivity: Codable, Hashable {
+    var name: String?
+    /// 0 게임, 1 방송, 2 듣는 중, 3 시청 중, 4 사용자 지정 상태, 5 경쟁
+    var type: Int?
+    var state: String?
+    var details: String?
+
+    var summary: String? {
+        switch type {
+        case 4: state
+        case 2: name.map { "\($0) 듣는 중" }
+        case 3: name.map { "\($0) 시청 중" }
+        case 1: name.map { "\($0) 방송 중" }
+        default: name.map { "\($0) 하는 중" }
+        }
+    }
+}
+
+// MARK: - 프로필
+
+struct DAProfile: Codable, Hashable {
+    var user: DAUser
+    var userProfile: DAUserProfile?
+    var mutualGuilds: [DAMutualGuild]?
+    var premiumType: Int?
+}
+
+struct DAUserProfile: Codable, Hashable {
+    var bio: String?
+    var banner: String?
+    var accentColor: Int?
+    var pronouns: String?
+}
+
+struct DAMutualGuild: Codable, Hashable {
+    let id: String
+    var nick: String?
+}
+
+// MARK: - 게이트웨이 이벤트 본문
+
+struct DAReady: Decodable {
+    var user: DAUser
+    var sessionId: String
+    var resumeGatewayUrl: String?
+    var guilds: [DAGuild]?
+    var privateChannels: [DAChannel]?
+    var relationships: [DARelationship]?
+    var presences: [DAPresence]?
+}
+
+struct DAReadySupplemental: Decodable {
+    struct Merged: Decodable { var friends: [DAPresence]? }
+    var mergedPresences: Merged?
+}
+
+struct DAMessageDelete: Decodable {
+    var id: String
+    var channelId: String
+}
+
+struct DARelationshipRemove: Decodable {
+    var id: String
+}
