@@ -1,16 +1,15 @@
 import SwiftUI
 
-// MARK: - 색과 테마
+// MARK: - 디자인 원칙
+//
+// 흑백 + 시스템 강조색 하나. 그라데이션·네온·그림자 효과는 쓰지 않습니다.
+// 면은 Liquid Glass(iOS 26+), 그 이전 버전은 시스템 머티리얼로 대신합니다.
+// 로고(독수리 마크·LAena 글자)는 템플릿 이미지라 라이트/다크에 맞춰 색이 바뀝니다.
 
-/// LAena 전체에서 쓰는 색. 모듈마다 고유 그라데이션을 갖고, 허브는 무채색 위에 포인트 색 하나만 씁니다.
 enum LAenaTheme {
-    /// 포인트 색 (보라)
-    static let accent = Color(red: 0.56, green: 0.47, blue: 1.0)
-    static let accentGradient = LinearGradient(
-        colors: [Color(red: 0.44, green: 0.38, blue: 1.0), Color(red: 0.78, green: 0.42, blue: 0.98)],
-        startPoint: .topLeading, endPoint: .bottomTrailing)
-
-    static let cardCorner: CGFloat = 22
+    static let cardCorner: CGFloat = 26
+    static let tileCorner: CGFloat = 14
+    static let pagePadding: CGFloat = 28
 }
 
 /// 화면 모드 (설정 > 화면)
@@ -38,9 +37,10 @@ enum LAenaAppearance: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - 유리 재질 (iPadOS 26+는 Liquid Glass, 이전 버전은 머티리얼)
+// MARK: - 유리 재질
 
 extension View {
+    /// iPadOS 26+는 Liquid Glass, 이전 버전은 머티리얼
     @ViewBuilder
     func glassBackground<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
         if #available(iOS 26.0, *) {
@@ -50,57 +50,96 @@ extension View {
         }
     }
 
-    /// 허브 카드 공통 바탕
-    func laenaCard(padding: CGFloat = 18) -> some View {
+    /// 허브 카드: 유리 면 + 넉넉한 여백
+    func laenaCard(padding: CGFloat = 20) -> some View {
         self
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: LAenaTheme.cardCorner, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: LAenaTheme.cardCorner, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.06))
+            .glassBackground(in: RoundedRectangle(cornerRadius: LAenaTheme.cardCorner, style: .continuous),
+                             interactive: true)
+    }
+
+    /// 유리 버튼 (iOS 26+), 이전 버전은 테두리 버튼
+    @ViewBuilder
+    func laenaGlassButton(prominent: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            if prominent {
+                self.buttonStyle(.glassProminent)
+            } else {
+                self.buttonStyle(.glass)
             }
+        } else {
+            if prominent {
+                self.buttonStyle(.borderedProminent)
+            } else {
+                self.buttonStyle(.bordered)
+            }
+        }
+    }
+}
+
+// MARK: - 로고
+
+/// 독수리 마크
+struct LAenaMark: View {
+    var height: CGFloat = 32
+
+    var body: some View {
+        Image("LAenaMark")
+            .renderingMode(.template)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .frame(height: height)
+            .foregroundStyle(.primary)
+            .accessibilityLabel("LAena")
+    }
+}
+
+/// "LAena" 글자
+struct LAenaWordmark: View {
+    var height: CGFloat = 20
+
+    var body: some View {
+        Image("LAenaWordmark")
+            .renderingMode(.template)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .frame(height: height)
+            .foregroundStyle(.primary)
+            .accessibilityLabel("LAena")
+    }
+}
+
+/// 마크 + 글자 가로 배치
+struct LAenaLockup: View {
+    var height: CGFloat = 28
+
+    var body: some View {
+        HStack(spacing: height * 0.4) {
+            LAenaMark(height: height)
+            LAenaWordmark(height: height * 0.62)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("LAena")
     }
 }
 
 // MARK: - 모듈 아이콘
 
-/// 앱 아이콘처럼 생긴 둥근 사각형 + 심볼
+/// 단색 심볼을 담은 유리 타일
 struct ModuleIcon: View {
     let module: LAenaModule
     var size: CGFloat = 52
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-                .fill(module.gradient)
-            RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-                .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
-            Image(systemName: module.symbol)
-                .font(.system(size: size * 0.46, weight: .semibold))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-}
-
-/// "LAena" 글자 로고
-struct LAenaWordmark: View {
-    var size: CGFloat = 34
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Text("LA")
-                .foregroundStyle(LAenaTheme.accentGradient)
-            Text("ena")
-                .foregroundStyle(.primary)
-        }
-        .font(.system(size: size, weight: .heavy, design: .rounded))
-        .tracking(-0.5)
-        .accessibilityLabel("LAena")
+        Image(systemName: module.symbol)
+            .font(.system(size: size * 0.42, weight: .regular))
+            .foregroundStyle(.primary)
+            .frame(width: size, height: size)
+            .glassBackground(in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            .accessibilityHidden(true)
     }
 }
 
@@ -111,10 +150,19 @@ struct StatusDot: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 7, height: 7)
+            Circle().fill(color).frame(width: 6, height: 6)
             Text(text)
         }
-        .font(.caption)
+        .font(.footnote)
         .foregroundStyle(.secondary)
+    }
+}
+
+/// 누르면 살짝 작아지는 버튼
+struct CardButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.spring(duration: 0.25), value: configuration.isPressed)
     }
 }

@@ -9,15 +9,15 @@ struct LAenaRootView: View {
         @Bindable var router = router
 
         TabView(selection: $router.tab) {
-            Tab("홈", systemImage: "square.grid.2x2.fill", value: LAenaTab.home) {
+            Tab("홈", systemImage: "house", value: LAenaTab.home) {
                 LAenaHomeView()
             }
 
-            Tab(LAenaModule.padDesk.name, systemImage: "macbook.and.ipad", value: LAenaTab.padDesk) {
+            Tab(LAenaModule.padDesk.name, systemImage: LAenaModule.padDesk.symbol, value: LAenaTab.padDesk) {
                 PadDeskHomeView()
             }
 
-            Tab(LAenaModule.tiger.name, systemImage: "photo.stack", value: LAenaTab.tiger) {
+            Tab(LAenaModule.tiger.name, systemImage: LAenaModule.tiger.symbol, value: LAenaTab.tiger) {
                 TigerRootView()
             }
 
@@ -27,8 +27,8 @@ struct LAenaRootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabViewSidebarHeader {
-            LAenaWordmark(size: 26)
-                .padding(.vertical, 4)
+            LAenaLockup(height: 24)
+                .padding(.vertical, 6)
         }
     }
 }

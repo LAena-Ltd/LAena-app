@@ -8,19 +8,15 @@ struct LAenaSettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack(spacing: 16) {
-                        Image("LAenaLogo")
-                            .resizable()
-                            .frame(width: 64, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                        VStack(alignment: .leading, spacing: 4) {
-                            LAenaWordmark(size: 28)
-                            Text("버전 \(Self.version) · 앱 \(LAenaModule.all.count)개 포함")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
+                    VStack(spacing: 14) {
+                        LAenaMark(height: 52)
+                        LAenaWordmark(height: 22)
+                        Text("버전 \(Self.version) · 앱 \(LAenaModule.all.count)개 포함")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 18)
                 }
 
                 Section("화면") {
@@ -51,11 +47,13 @@ struct LAenaSettingsView: View {
                         Text("Mac에서 **LAena Host** 하나만 켜 두면 원격 화면과 사진 공유를 모두 쓸 수 있습니다. 예전 PadDesk Host·Tiger connect Host와도 그대로 연결됩니다.")
                     } icon: {
                         Image(systemName: "macmini")
+                            .foregroundStyle(.secondary)
                     }
                     Label {
                         Text("Windows PC는 `PadDesk Host.exe`로 원격 화면을 쓸 수 있습니다.")
                     } icon: {
                         Image(systemName: "pc")
+                            .foregroundStyle(.secondary)
                     }
                 } header: {
                     Text("내 컴퓨터 준비")
@@ -66,7 +64,8 @@ struct LAenaSettingsView: View {
                     Label {
                         Text("무료 Apple ID로 설치한 앱은 7일마다 Xcode로 다시 설치해야 하고, 동시에 3개까지만 설치할 수 있습니다. LAena는 여러 앱을 하나로 합쳐 설치 자리를 하나만 씁니다.")
                     } icon: {
-                        Image(systemName: "square.stack.3d.up.fill")
+                        Image(systemName: "square.stack.3d.up")
+                            .foregroundStyle(.secondary)
                     }
                 } header: {
                     Text("왜 하나로 합쳤나요")

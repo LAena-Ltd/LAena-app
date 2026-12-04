@@ -22,7 +22,6 @@ struct LAenaApp: App {
                 .environment(tigerBrowser)
                 .environment(tigerSavedStore)
                 .environment(tigerSaver)
-                .tint(LAenaTheme.accent)
                 .preferredColorScheme(appearance.colorScheme)
         }
     }

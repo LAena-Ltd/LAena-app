@@ -24,14 +24,10 @@ struct LAenaModule: Identifiable, Hashable {
     /// 버튼에 들어가는 짧은 이름
     let shortTitle: String
     let summary: String
+    /// 단색 SF Symbol (아이콘·탭·버튼 공통)
     let symbol: String
-    let colors: [Color]
 
     var id: LAenaTab { tab }
-
-    var gradient: LinearGradient {
-        LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
 
     static let padDesk = LAenaModule(
         tab: .padDesk,
@@ -39,8 +35,7 @@ struct LAenaModule: Identifiable, Hashable {
         title: "원격 화면",
         shortTitle: "원격 화면",
         summary: "Mac·PC 화면을 iPad에서 저지연으로 조작합니다. 키보드·트랙패드·소리까지.",
-        symbol: "macbook.and.ipad",
-        colors: [Color(red: 0.16, green: 0.47, blue: 1.0), Color(red: 0.20, green: 0.78, blue: 0.95)])
+        symbol: "macbook.and.ipad")
 
     static let tiger = LAenaModule(
         tab: .tiger,
@@ -48,8 +43,7 @@ struct LAenaModule: Identifiable, Hashable {
         title: "사진 가져오기",
         shortTitle: "사진",
         summary: "Mac에 있는 사진 폴더를 둘러보고 원본 그대로 iPad로 가져옵니다.",
-        symbol: "photo.stack.fill",
-        colors: [Color(red: 1.0, green: 0.55, blue: 0.16), Color(red: 1.0, green: 0.30, blue: 0.45)])
+        symbol: "photo.stack")
 
     static let all: [LAenaModule] = [.padDesk, .tiger]
 }
