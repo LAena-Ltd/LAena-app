@@ -1,4 +1,86 @@
 # LAena
 
-PadDesk(원격 화면)와 Tiger connect(사진 가져오기)를 하나로 합친 앱입니다.
-작업 중입니다.
+내가 만든 앱들을 **하나로 합친 앱**입니다.
+무료 Apple ID로는 iPad에 직접 빌드한 앱을 동시에 3개까지만 설치할 수 있고 7일마다 다시 설치해야 해서,
+앱을 하나씩 따로 깔지 않고 LAena 하나에 모듈로 넣었습니다.
+
+| 모듈 | 하는 일 | 원래 앱 |
+|---|---|---|
+| **PadDesk** | Mac·Windows PC 화면을 iPad에서 저지연으로 조작 (키보드·트랙패드·소리) | PadDesk |
+| **Tiger** | Mac의 사진 폴더를 둘러보고 원본 그대로 iPad로 가져오기 | Tiger connect |
+
+```
+┌────────────────────────────┐   Bonjour: _paddesk._tcp, _tigerconnect._tcp   ┌────────────────────────┐
+│ LAena Host (Mac, 메뉴 막대) │ ─────────────────────────────────────────────▶ │ LAena (iPad · iPhone)  │
+│  · 원격 화면 서버 (PadDesk) │ ◀──── 화면·입력 (PadDesk) / 사진 HTTP (Tiger) ── │  홈 · PadDesk · Tiger  │
+│  · 사진 공유 서버 (Tiger)   │                                                │  · 설정                │
+└────────────────────────────┘                                                └────────────────────────┘
+        Windows/PadDesk Host.exe ── 원격 화면만 ───────────────────────────────────────▲
+```
+
+## 앱 구성
+
+**LAena (iPad · iPhone, iOS 18+)**
+- **홈**: 같은 네트워크의 기기를 이름별로 묶어서 보여줍니다. 기기 카드에서 `원격 화면` / `사진`을 누르면 그 모듈로 넘어가 바로 연결합니다.
+- **PadDesk / Tiger 탭**: 원래 앱 화면 그대로. iPad에서는 위쪽 탭 막대를 사이드바로 펼칠 수 있습니다.
+- **설정**: 테마(기본 다크), PadDesk 설정, Tiger 보관 설정.
+
+**LAena Host (Mac, macOS 15+)**
+- 메뉴 막대 아이콘 하나로 두 서비스를 같이 켭니다. 패널에 접속 비밀번호와 사진 공유 스위치가 있습니다.
+- 창: `개요`(두 서비스 상태·주소·권한·로그인 시 실행) · `PadDesk` · `Tiger`.
+- 예전 PadDesk Host / Tiger connect Host가 같이 켜져 있으면 개요에서 알려줍니다. 둘 다 끄고 LAena Host만 쓰면 됩니다.
+
+통신 규약은 원래 앱과 같아서 **LAena ↔ 예전 호스트**, **예전 iPad 앱 ↔ LAena Host** 조합도 동작합니다.
+
+## 빌드와 설치
+
+1. `LAena.xcodeproj`를 Xcode로 엽니다.
+2. **LAena Host** 스킴 → My Mac으로 실행
+   - 처음 실행하면 **화면 기록**과 **손쉬운 사용** 권한을 요청합니다. 켠 뒤 앱을 종료하고 다시 실행하세요.
+   - 계속 쓰려면 Products의 `LAena Host.app`을 `응용 프로그램` 폴더에 복사하고, 개요에서 `로그인 시 자동 실행`을 켜세요.
+   - 접속 비밀번호는 새로 만들어집니다(예전 PadDesk Host와 따로 저장). 메뉴 막대 패널에서 확인하세요.
+3. **LAena** 스킴 → iPad(또는 iPhone)로 실행
+   - Signing & Capabilities의 Team은 본인 Apple ID(Personal Team)로. 번들 ID가 이미 쓰인다고 나오면 `com.mclusky0626.laena`의 가운데를 바꾸세요.
+   - 무료 계정: iPad **설정 › 일반 › VPN 및 기기 관리**에서 개발자 앱 신뢰, 7일마다 다시 설치.
+   - 처음 실행하면 로컬 네트워크 접근을 묻습니다. 허용해야 Mac이 보입니다.
+4. 예전 PadDesk·Tiger connect iPad 앱은 지워도 됩니다. (PadDesk 비밀번호는 LAena에서 한 번 다시 입력)
+
+빌드만 확인하려면:
+
+```bash
+Tools/build-check.sh
+```
+
+## 폴더 구조
+
+```
+LAena/                 iPad·iPhone 앱
+  App/                 진입점, 탭(LAenaRootView), 모듈 목록(LAenaModule), 모듈 간 이동(LAenaRouter)
+  Hub/                 홈(주변 기기·앱), 설정
+  Design/              색·카드·아이콘 등 공통 디자인
+  Modules/PadDesk/     원격 화면 클라이언트
+  Modules/Tiger/       사진 브라우저
+LAenaHost/             Mac 앱
+  App/                 진입점, 창(개요), 메뉴 막대 패널
+  Modules/PadDesk/     화면 캡처·인코딩·입력 주입·가상 디스플레이
+  Modules/Tiger/       사진 HTTP 서버·썸네일
+Shared/                양쪽 앱이 같이 쓰는 통신 규약 (PadDesk, Tiger)
+Config/                Info.plist, Mac 브리징 헤더(가상 디스플레이 비공개 API)
+Windows/               PadDesk Windows 호스트 (Rust, 별도 빌드 — Windows/README.md)
+Tools/                 아이콘 생성기, 빌드 확인 스크립트
+```
+
+## 새 앱 합치기
+
+1. 코드를 `LAena/Modules/<이름>/`에 넣습니다. (Mac 쪽이 있으면 `LAenaHost/Modules/<이름>/`, 공용은 `Shared/<이름>/`)
+   폴더가 Xcode와 자동 동기화되므로 프로젝트 파일은 건드리지 않아도 됩니다.
+2. 원래 앱의 `@main` 진입점은 지우고, 앱 수준 상태(`@State`/`@StateObject`)는 `LAenaApp`으로 옮깁니다.
+3. 다른 모듈과 이름이 겹치는 타입은 접두어를 붙입니다. (예: `HostBrowser` → `PadDeskHostBrowser`, `TigerHostBrowser`)
+4. `LAenaModule`에 항목을, `LAenaTab`에 case를, `LAenaRootView`에 탭을 추가합니다.
+5. Info.plist 항목(Bonjour 서비스, 권한 문구 등)은 `Config/LAena-Info.plist` 또는 프로젝트의 `INFOPLIST_KEY_*`에 합칩니다.
+6. UserDefaults 키가 다른 모듈과 겹치지 않는지 확인합니다.
+
+## 한계
+
+- 외부 서버 없음. 밖에서는 Tailscale (PadDesk만).
+- PadDesk의 가상 디스플레이는 macOS 비공개 API(CGVirtualDisplay)를 쓰므로 App Store 배포용이 아닙니다.
