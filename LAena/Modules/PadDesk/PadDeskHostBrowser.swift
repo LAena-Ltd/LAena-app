@@ -3,8 +3,8 @@ import Network
 import Combine
 import UIKit
 
-/// Bonjour로 같은 네트워크의 PadDesk Host(Mac)를 찾는다
-final class HostBrowser: ObservableObject {
+/// Bonjour로 같은 네트워크의 LAena Host(Mac)를 찾는다
+final class PadDeskHostBrowser: ObservableObject {
     @Published private(set) var hosts: [ConnectTarget] = []
     @Published private(set) var problem: String?
 
@@ -35,7 +35,7 @@ final class HostBrowser: ObservableObject {
                 case .waiting(let error):
                     if case .dns(let code) = error, code == -65570 {
                         // kDNSServiceErr_PolicyDenied: 로컬 네트워크 권한 거부
-                        self?.problem = "설정 > 개인정보 보호 및 보안 > 로컬 네트워크에서 PadDesk를 허용하세요."
+                        self?.problem = "설정 > 개인정보 보호 및 보안 > 로컬 네트워크에서 LAena를 허용하세요."
                     } else {
                         self?.problem = error.localizedDescription
                     }

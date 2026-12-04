@@ -31,7 +31,7 @@ struct HostClient: Hashable, Sendable {
 
     // MARK: 요청
 
-    func info() async throws -> HostInfo {
+    func info() async throws -> TigerHostInfo {
         try await decode(baseURL.appending(path: "info"))
     }
 

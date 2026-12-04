@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 모듈이 Bonjour로 찾는 서비스. 새 모듈을 합치면 여기에 추가 -->
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_paddesk._tcp</string>
+		<string>_tigerconnect._tcp</string>
+	</array>
+	<!-- Tiger: 같은 네트워크의 Mac에 HTTP로 접속 -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<!-- Tiger: 파일 앱에 'LAena' 폴더 보이기 -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<!-- PadDesk: 원격 세션은 창 하나에서만 -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+</dict>
+</plist>

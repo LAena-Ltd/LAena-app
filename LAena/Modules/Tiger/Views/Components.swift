@@ -1,19 +1,6 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 유리 재질 (iPadOS 26+는 Liquid Glass, 이전 버전은 머티리얼)
-
-extension View {
-    @ViewBuilder
-    func glassBackground<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
-        if #available(iOS 26.0, *) {
-            self.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-        } else {
-            self.background(.regularMaterial, in: shape)
-        }
-    }
-}
-
 // MARK: - 원격 이미지
 
 struct RemoteImage: View {

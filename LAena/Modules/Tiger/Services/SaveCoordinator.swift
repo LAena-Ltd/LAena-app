@@ -65,9 +65,10 @@ final class SaveCoordinator {
         total == 0 ? 0 : Double(completed) / Double(total)
     }
 
-    /// 앱 Documents 폴더 — 파일 앱의 "나의 iPad › Tiger connect"
+    /// 파일 앱의 "나의 iPad › LAena › Tiger". 다른 모듈과 섞이지 않도록 하위 폴더를 씁니다.
     static var documentsURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Tiger", isDirectory: true)
     }
 
     @discardableResult
@@ -77,7 +78,7 @@ final class SaveCoordinator {
         if destination == .photos {
             let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
             guard status == .authorized || status == .limited else {
-                toast = Toast(message: "사진 앱 접근이 꺼져 있습니다. 설정 › Tiger connect에서 허용해 주세요.", isError: true)
+                toast = Toast(message: "사진 앱 접근이 꺼져 있습니다. 설정 › LAena에서 허용해 주세요.", isError: true)
                 return false
             }
         }

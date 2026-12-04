@@ -17,10 +17,10 @@ struct DiscoveredHost: Identifiable, Hashable {
     }
 }
 
-/// 같은 네트워크의 Tiger connect Host(Mac)를 Bonjour로 찾습니다.
+/// 같은 네트워크의 LAena Host(Mac)를 Bonjour로 찾습니다.
 @MainActor
 @Observable
-final class HostBrowser {
+final class TigerHostBrowser {
     private(set) var hosts: [DiscoveredHost] = []
     private(set) var isPermissionDenied = false
     private var browser: NWBrowser?

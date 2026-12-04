@@ -113,7 +113,7 @@ final class RemoteConnection {
         } else if authFailed {
             reason = .authenticationFailed
         } else if !becameReady {
-            reason = .unreachable("Mac에 닿지 않습니다. 같은 Wi-Fi인지, Mac 방화벽이 PadDesk Host를 막고 있지 않은지 확인하세요. ("
+            reason = .unreachable("Mac에 닿지 않습니다. 같은 Wi-Fi인지, Mac 방화벽이 LAena Host를 막고 있지 않은지 확인하세요. ("
                                   + (problem.map { $0.localizedDescription } ?? "응답 없음") + ")")
         } else if !helloAcked {
             reason = .unreachable("Mac에 연결은 됐지만 응답이 없습니다. Mac과 iPad 앱이 같은 버전인지 확인하세요.")

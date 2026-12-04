@@ -42,7 +42,7 @@ final class PhotoServer: @unchecked Sendable {
 
         switch endpoint {
         case "info", "":
-            return .json(HostInfo(name: serviceName, rootName: library.rootName, version: TigerProtocol.version))
+            return .json(TigerHostInfo(name: serviceName, rootName: library.rootName, version: TigerProtocol.version))
 
         case "list":
             guard let listing = try? library.listing(path) else { return .notFound }

@@ -6,7 +6,7 @@ import Foundation
 /// 아래 HTTP 경로로 응답합니다. 경로 값은 모두 공유 폴더 기준 상대 경로이며
 /// URL에 안전하게 넣기 위해 base64url 토큰(`PathToken`)으로 인코딩합니다.
 ///
-///   GET /info                  → HostInfo
+///   GET /info                  → TigerHostInfo
 ///   GET /list/<token>          → FolderListing   (빈 토큰 = 공유 폴더 루트)
 ///   GET /thumb/<token>?s=512   → JPEG 썸네일
 ///   GET /preview/<token>?s=2732 → JPEG 미리보기 (s=0이면 원본 해상도로 변환)
@@ -18,7 +18,7 @@ enum TigerProtocol {
     static let version = 1
 }
 
-struct HostInfo: Codable, Hashable, Sendable {
+struct TigerHostInfo: Codable, Hashable, Sendable {
     var name: String
     var rootName: String
     var version: Int

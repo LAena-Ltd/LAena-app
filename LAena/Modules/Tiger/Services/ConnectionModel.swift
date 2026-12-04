@@ -15,7 +15,7 @@ final class ConnectionModel {
 
     private(set) var phase: Phase = .idle
     private(set) var client: HostClient?
-    private(set) var info: HostInfo?
+    private(set) var info: TigerHostInfo?
     private(set) var rootFolders: [FolderEntry] = []
     private(set) var rootPhotoCount = 0
     private(set) var hostID: String?
@@ -33,7 +33,7 @@ final class ConnectionModel {
                 if let manual = host.manualURL {
                     baseURL = manual
                 } else if let endpoint = host.endpoint {
-                    baseURL = try await HostBrowser.resolve(endpoint)
+                    baseURL = try await TigerHostBrowser.resolve(endpoint)
                 } else {
                     throw URLError(.badURL)
                 }
@@ -54,7 +54,7 @@ final class ConnectionModel {
             } catch {
                 Self.logger.error("Connect to \(host.name, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
                 self.client = nil
-                self.phase = .failed("\(host.name)에 연결할 수 없습니다. Mac에서 Tiger connect Host가 켜져 있는지 확인해 주세요.")
+                self.phase = .failed("\(host.name)에 연결할 수 없습니다. Mac에서 LAena Host가 켜져 있는지 확인해 주세요.")
             }
         }
     }

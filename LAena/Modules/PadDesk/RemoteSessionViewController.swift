@@ -309,7 +309,7 @@ final class RemoteSessionViewController: UIViewController {
         guard !problems.isEmpty else { return }
         warnedPermissions = true
         overlay.show(title: "Mac 권한을 확인하세요",
-                     message: "Mac의 시스템 설정 > 개인정보 보호 및 보안에서 PadDesk Host의 다음 권한을 켠 뒤 Mac 앱을 다시 실행하세요.\n\n• "
+                     message: "Mac의 시스템 설정 > 개인정보 보호 및 보안에서 LAena Host의 다음 권한을 켠 뒤 Mac 앱을 다시 실행하세요.\n\n• "
                         + problems.joined(separator: "\n• "),
                      spinner: false, alignment: .left,
                      primary: ("확인", { [weak self] in self?.overlay.hide() }))
@@ -336,7 +336,7 @@ final class RemoteSessionViewController: UIViewController {
                 scheduleReconnect()
             } else {
                 overlay.show(title: "\(target.name)에 연결할 수 없습니다",
-                             message: "Mac에서 PadDesk Host가 실행 중인지, iPad와 같은 Wi-Fi에 있는지 확인하세요.\n(\(detail))",
+                             message: "Mac에서 LAena Host가 실행 중인지, iPad와 같은 Wi-Fi에 있는지 확인하세요.\n(\(detail))",
                              spinner: false,
                              primary: ("다시 시도", { [weak self] in
                                  self?.reconnectAttempts = 0
@@ -375,7 +375,7 @@ final class RemoteSessionViewController: UIViewController {
     private func askPassword(message: String) {
         overlay.hide()
         let alert = UIAlertController(title: "\(target.name) 비밀번호",
-                                      message: "\(message)\nMac 메뉴 막대의 PadDesk Host에 표시된 비밀번호를 입력하세요.",
+                                      message: "\(message)\nMac 메뉴 막대의 LAena Host에 표시된 비밀번호를 입력하세요.",
                                       preferredStyle: .alert)
         alert.addTextField { field in
             field.placeholder = "비밀번호"

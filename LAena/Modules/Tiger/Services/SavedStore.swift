@@ -22,6 +22,11 @@ final class SavedStore {
         UserDefaults.standard.set(Array(keys), forKey: Self.defaultsKey)
     }
 
+    func clear() {
+        keys.removeAll()
+        UserDefaults.standard.removeObject(forKey: Self.defaultsKey)
+    }
+
     private static func key(_ host: String, _ path: String) -> String {
         host + "|" + path
     }

@@ -1,8 +1,9 @@
 import SwiftUI
 
-struct RootView: View {
-    @Environment(HostBrowser.self) private var browser
+struct TigerRootView: View {
+    @Environment(TigerHostBrowser.self) private var browser
     @Environment(SaveCoordinator.self) private var saver
+    @Environment(LAenaRouter.self) private var router
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var connection = ConnectionModel()
@@ -20,7 +21,7 @@ struct RootView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
-                .navigationTitle("Tiger connect")
+                .navigationTitle("Tiger")
         } detail: {
             detail
         }
@@ -42,7 +43,9 @@ struct RootView: View {
         }
         .task {
             browser.start()
-            if lastHostID.hasPrefix("http"), let url = URL(string: lastHostID) {
+            if router.tigerRequest != nil {
+                handleRouterRequest()
+            } else if lastHostID.hasPrefix("http"), let url = URL(string: lastHostID) {
                 let host = DiscoveredHost.manual(url)
                 manualHosts = [host]
                 connect(host)
@@ -56,6 +59,7 @@ struct RootView: View {
                   let host = hosts.first(where: { $0.id == lastHostID }) else { return }
             connect(host)
         }
+        .onChange(of: router.tigerRequest) { handleRouterRequest() }
     }
 
     // MARK: 사이드바
@@ -174,9 +178,9 @@ struct RootView: View {
                 Label(browser.hosts.isEmpty ? "Mac을 찾는 중" : "Mac을 선택하세요", systemImage: "macmini")
             } description: {
                 if browser.isPermissionDenied {
-                    Text("로컬 네트워크 접근이 꺼져 있습니다. 설정 › 개인정보 보호 및 보안 › 로컬 네트워크에서 Tiger connect를 켜 주세요.")
+                    Text("로컬 네트워크 접근이 꺼져 있습니다. 설정 › 개인정보 보호 및 보안 › 로컬 네트워크에서 LAena를 켜 주세요.")
                 } else {
-                    Text("같은 Wi‑Fi에 있는 Mac에서 Tiger connect Host를 켜면 여기에 나타납니다.")
+                    Text("같은 Wi‑Fi에 있는 Mac에서 LAena Host를 켜면 여기에 나타납니다.")
                 }
             } actions: {
                 if let first = browser.hosts.first {
@@ -189,6 +193,17 @@ struct RootView: View {
     }
 
     // MARK: 동작
+
+    /// 허브에서 "사진 가져오기"를 누르고 들어온 경우 그 기기로 바로 연결
+    private func handleRouterRequest() {
+        guard let name = router.tigerRequest else { return }
+        router.tigerRequest = nil
+        guard let host = allHosts.first(where: { $0.name == name }) else { return }
+        if connection.hostID == host.id, connection.phase == .connected || connection.phase == .connecting(host.name) {
+            return
+        }
+        connect(host)
+    }
 
     private func connect(_ host: DiscoveredHost) {
         connection.connect(to: host) {
@@ -243,7 +258,7 @@ struct ManualConnectSheet: View {
                         Text("주소 형식을 확인해 주세요. 예: 192.168.0.10")
                             .foregroundStyle(.red)
                     } else {
-                        Text("Mac의 Tiger connect Host 창에 보이는 주소를 입력하세요. 포트를 생략하면 \(String(TigerProtocol.defaultPort))을 씁니다.")
+                        Text("Mac의 LAena Host 창에 보이는 주소를 입력하세요. 포트를 생략하면 \(String(TigerProtocol.defaultPort))을 씁니다.")
                     }
                 }
             }
@@ -262,7 +277,7 @@ struct ManualConnectSheet: View {
     }
 
     private func connect() {
-        guard let url = HostBrowser.manualURL(from: address) else {
+        guard let url = TigerHostBrowser.manualURL(from: address) else {
             showError = true
             return
         }
