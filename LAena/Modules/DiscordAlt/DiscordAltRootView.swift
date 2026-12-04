@@ -15,6 +15,7 @@ struct DiscordAltRootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             // 백그라운드에서 iOS가 연결을 끊으므로, 돌아오면 다시 붙음
+            client.appActive = phase == .active
             if phase == .active, client.session != nil { client.connect() }
         }
     }
@@ -83,6 +84,8 @@ private struct DAMainView: View {
     /// 열어 둔 채팅 탭 (채널 ID). 앱을 다시 켜도 유지
     @AppStorage("discordAlt.openTabs") private var savedTabs = ""
     @State private var tabs: [String] = []
+    @State private var editingCustomStatus = false
+    @State private var customStatusDraft = ""
 
     /// 채팅만 보기 (서버·채널 목록과 LAena 탭 막대를 숨김)
     private var focused: Bool { columns == .detailOnly }
@@ -128,7 +131,9 @@ private struct DAMainView: View {
         .tint(DAStyle.accent)
         .toolbarVisibility(focused ? .hidden : .automatic, for: .tabBar)
         .task { client.connect() }
+        .onChange(of: client.requestedChannel) { _, _ in consumeRequest() }
         .onAppear {
+            consumeRequest()
             if tabs.isEmpty {
                 tabs = savedTabs.split(separator: ",").map(String.init)
                 if channelId == nil { channelId = tabs.last }
@@ -165,13 +170,20 @@ private struct DAMainView: View {
         List(selection: $sidebar) {
             Section {
                 Label("친구", systemImage: "person.2.fill").tag(DASidebarItem.friends)
-                Label("메시지", systemImage: "bubble.left.fill").tag(DASidebarItem.directMessages)
+                Label("메시지", systemImage: "bubble.left.fill")
+                    .badge(client.directMessageMentions)
+                    .tag(DASidebarItem.directMessages)
             }
             Section("서버") {
                 ForEach(client.guilds) { guild in
+                    let badge = client.guildBadge(guild.id)
                     HStack(spacing: 12) {
                         DAGuildIcon(guild: guild, size: 32)
-                        Text(guild.displayName).lineLimit(1)
+                        Text(guild.displayName)
+                            .fontWeight(badge.unread || badge.mentions > 0 ? .semibold : .regular)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        DAUnreadBadge(unread: badge.unread, mentions: badge.mentions)
                     }
                     .tag(DASidebarItem.guild(guild.id))
                 }
@@ -183,11 +195,20 @@ private struct DAMainView: View {
                 DAStatusBar()
                 if let me = client.me {
                     HStack(spacing: 10) {
-                        DAAvatar(user: me, size: 32, status: client.status == .connected ? "online" : "offline")
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(me.displayName).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text(me.username).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Menu {
+                            statusMenu
+                        } label: {
+                            HStack(spacing: 10) {
+                                DAAvatar(user: me, size: 32, status: client.onlineStatus(of: me.id))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(me.displayName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                    Text(client.myPresence.customStatus ?? DAStyle.statusText(client.myPresence.status))
+                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                            .foregroundStyle(.primary)
                         }
+                        .accessibilityLabel("내 상태 바꾸기")
                         Spacer()
                         Button {
                             confirmLogout = true
@@ -203,6 +224,61 @@ private struct DAMainView: View {
         }
         .confirmationDialog("부계정에서 로그아웃할까요?", isPresented: $confirmLogout) {
             Button("로그아웃", role: .destructive) { client.logout() }
+        }
+        .alert("사용자 지정 상태", isPresented: $editingCustomStatus) {
+            TextField("무슨 일이 있나요?", text: $customStatusDraft)
+            Button("저장") {
+                client.setPresence(status: client.myPresence.status, customStatus: customStatusDraft)
+            }
+            Button("지우기", role: .destructive) {
+                client.setPresence(status: client.myPresence.status, customStatus: nil)
+            }
+            Button("취소", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder
+    private var statusMenu: some View {
+        let options: [(String, String, String)] = [
+            ("online", "온라인", "circle.fill"),
+            ("idle", "자리 비움", "moon.fill"),
+            ("dnd", "방해 금지", "minus.circle.fill"),
+            ("invisible", "오프라인 표시", "circle.dashed"),
+        ]
+        Section("상태") {
+            ForEach(options, id: \.0) { option in
+                Button {
+                    client.setPresence(status: option.0, customStatus: client.myPresence.customStatus)
+                } label: {
+                    if client.myPresence.status == option.0 {
+                        Label(option.1, systemImage: "checkmark")
+                    } else {
+                        Label(option.1, systemImage: option.2)
+                    }
+                }
+            }
+        }
+        Section {
+            Button {
+                customStatusDraft = client.myPresence.customStatus ?? ""
+                editingCustomStatus = true
+            } label: {
+                Label(client.myPresence.customStatus == nil ? "사용자 지정 상태 설정" : "사용자 지정 상태 바꾸기",
+                      systemImage: "face.smiling")
+            }
+        }
+    }
+
+    /// 알림을 눌렀을 때 그 채팅으로 이동
+    private func consumeRequest() {
+        guard let id = client.requestedChannel else { return }
+        client.requestedChannel = nil
+        let target: DASidebarItem = client.channel(id)?.guildId.map { .guild($0) } ?? .directMessages
+        if sidebar == target {
+            channelId = id
+        } else {
+            pendingChannel = id
+            sidebar = target
         }
     }
 
@@ -235,11 +311,15 @@ private struct DADirectMessagesView: View {
                             .foregroundStyle(DAStyle.accent)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(ch.title).lineLimit(1)
+                        Text(ch.title)
+                            .fontWeight(client.isUnread(ch) ? .semibold : .regular)
+                            .lineLimit(1)
                         if ch.kind == .dm, let user = ch.recipients?.first, let act = client.activity(of: user.id) {
                             Text(act).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
+                    Spacer(minLength: 0)
+                    DAUnreadBadge(unread: client.isUnread(ch), mentions: client.mentionCount(ch.id))
                 }
                 .tag(ch.id)
             }
@@ -273,9 +353,15 @@ private struct DAGuildChannelsView: View {
             ForEach(groups, id: \.category?.id) { group in
                 Section(group.category?.name?.uppercased() ?? "") {
                     ForEach(group.channels) { ch in
-                        Label(ch.name ?? "", systemImage: ch.symbol)
-                            .foregroundStyle(ch.isTextLike ? .primary : .secondary)
-                            .tag(ch.id)
+                        let unread = client.isUnread(ch)
+                        HStack {
+                            Label(ch.name ?? "", systemImage: ch.symbol)
+                                .fontWeight(unread ? .semibold : .regular)
+                                .foregroundStyle(ch.isTextLike && (unread || !client.isMuted(ch)) ? .primary : .secondary)
+                            Spacer(minLength: 0)
+                            DAUnreadBadge(unread: false, mentions: client.mentionCount(ch.id))
+                        }
+                        .tag(ch.id)
                             .selectionDisabled(!ch.isTextLike)
                     }
                 }
@@ -375,6 +461,9 @@ private struct DAChatTabBar: View {
                     Text(title(channel))
                         .font(.subheadline.weight(selected ? .semibold : .regular))
                         .lineLimit(1)
+                    if !selected, let channel {
+                        DAUnreadBadge(unread: client.isUnread(channel), mentions: client.mentionCount(id))
+                    }
                 }
                 .frame(maxWidth: 200, alignment: .leading)
             }

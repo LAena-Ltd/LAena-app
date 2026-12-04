@@ -81,6 +81,7 @@ struct DAGuild: Codable, Identifiable, Hashable {
     var description: String?
     var premiumTier: Int?
     var channels: [DAChannel]?
+    var emojis: [DAEmoji]?
     var unavailable: Bool?
 
     var displayName: String { name ?? "알 수 없는 서버" }
@@ -168,6 +169,7 @@ struct DAChannel: Codable, Identifiable, Hashable {
 struct DAMessage: Codable, Identifiable, Hashable {
     let id: String
     var channelId: String
+    var guildId: String?
     var content: String?
     var author: DAUser?
     var editedTimestamp: String?
@@ -177,8 +179,63 @@ struct DAMessage: Codable, Identifiable, Hashable {
     var stickerItems: [DAStickerItem]?
     var type: Int?
     var nonce: DANonce?
+    var reactions: [DAReaction]?
+    var mentionEveryone: Bool?
+    var messageReference: DAMessageReference?
+    /// 답장한 원래 메시지 (요약만)
+    var referencedMessage: DAReplyPreview?
 
     var date: Date { DASnowflake.date(id) }
+
+    /// 답장 메시지인지 (type 19)
+    var isReply: Bool { type == 19 || messageReference?.messageId != nil && referencedMessage != nil }
+}
+
+struct DAMessageReference: Codable, Hashable {
+    var messageId: String?
+    var channelId: String?
+    var guildId: String?
+}
+
+/// 답장 위에 보이는 원래 메시지 요약 (재귀 구조를 피하려고 따로 둠)
+struct DAReplyPreview: Codable, Hashable {
+    let id: String
+    var content: String?
+    var author: DAUser?
+    var attachments: [DAAttachment]?
+    var mentions: [DAUser]?
+}
+
+// MARK: - 이모지와 반응
+
+struct DAEmoji: Codable, Hashable {
+    /// 커스텀 이모지만 ID가 있음
+    var id: String?
+    var name: String?
+    var animated: Bool?
+
+    var isCustom: Bool { id != nil }
+
+    /// 같은 이모지인지 비교하는 키
+    var key: String { id ?? name ?? "" }
+
+    func imageURL(size: Int = 48, animate: Bool = true) -> URL? {
+        guard let id else { return nil }
+        let ext = (animated == true && animate) ? "gif" : "png"
+        return URL(string: "\(DACDN.base)/emojis/\(id).\(ext)?size=\(DACDN.validSize(size))&quality=lossless")
+    }
+
+    /// 반응 API 경로에 넣는 값 (유니코드는 그대로, 커스텀은 이름:ID)
+    var apiValue: String {
+        let raw = id.map { "\(name ?? "_"):\($0)" } ?? (name ?? "")
+        return raw.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? raw
+    }
+}
+
+struct DAReaction: Codable, Hashable {
+    var emoji: DAEmoji
+    var count: Int
+    var me: Bool
 }
 
 /// nonce는 문자열이나 숫자로 옴
@@ -233,6 +290,8 @@ struct DAEmbed: Codable, Hashable {
     var color: Int?
     var image: DAEmbedMedia?
     var thumbnail: DAEmbedMedia?
+    /// gifv(Tenor 등)는 mp4로 옴
+    var video: DAEmbedMedia?
     var author: DAEmbedAuthor?
     var provider: DAEmbedAuthor?
 }
@@ -338,6 +397,8 @@ struct DAReady: Decodable {
     var resumeGatewayUrl: String?
     /// 중복을 줄인 형식: 친구·DM 상대 정보가 여기에 한 번만 옴
     var users: [DAUser]?
+    var readState: DAEntries<DAReadState>?
+    var userGuildSettings: DAEntries<DAGuildSettings>?
     var guilds: [DAGuild]?
     var privateChannels: [DAChannel]?
     var relationships: [DARelationship]?
@@ -356,4 +417,69 @@ struct DAMessageDelete: Decodable {
 
 struct DARelationshipRemove: Decodable {
     var id: String
+}
+
+/// 배열로 오거나 `{ "entries": [...] }`로 오는 목록 (READY 형식이 버전마다 다름)
+struct DAEntries<T: Decodable>: Decodable {
+    var items: [T]
+
+    private struct Wrapped: Decodable { var entries: [T] }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let list = try? c.decode([T].self) {
+            items = list
+        } else {
+            items = (try? c.decode(Wrapped.self).entries) ?? []
+        }
+    }
+}
+
+// MARK: - 읽음 상태와 알림 설정
+
+struct DAReadState: Decodable {
+    /// 채널 ID
+    var id: String
+    var lastMessageId: DAFlexibleID?
+    var mentionCount: Int?
+}
+
+/// ID가 문자열이나 숫자로 옴 (읽음 상태의 last_message_id는 0일 때 숫자)
+struct DAFlexibleID: Decodable, Hashable {
+    var value: String
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let s = try? c.decode(String.self) { value = s } else { value = String(try c.decode(UInt64.self)) }
+    }
+}
+
+struct DAGuildSettings: Decodable {
+    struct Override: Decodable {
+        var channelId: String
+        var muted: Bool?
+    }
+    var guildId: String?
+    var muted: Bool?
+    var channelOverrides: [Override]?
+}
+
+// MARK: - 기타 게이트웨이 이벤트
+
+struct DAReactionEvent: Decodable {
+    var userId: String
+    var channelId: String
+    var messageId: String
+    var emoji: DAEmoji
+}
+
+struct DATypingEvent: Decodable {
+    struct Member: Decodable { var user: DAUser? }
+    var channelId: String
+    var userId: String
+    var member: Member?
+}
+
+struct DAMessageAck: Decodable {
+    var channelId: String
+    var messageId: String
 }

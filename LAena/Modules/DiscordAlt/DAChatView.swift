@@ -4,6 +4,7 @@ import PhotosUI
 /// 채널·DM 채팅 화면
 struct DAChatView: View {
     @Environment(DiscordAltClient.self) private var client
+    @Environment(\.scenePhase) private var scenePhase
     let channelId: String
 
     @State private var draft = ""
@@ -12,29 +13,45 @@ struct DAChatView: View {
     @State private var problem: String?
     @State private var profileUser: DAUser?
     @FocusState private var inputFocused: Bool
+
+    // 첨부
     @State private var uploads: [DAUpload] = []
     @State private var uploading = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showPhotos = false
     @State private var showFiles = false
 
+    // 답장·수정·삭제·반응·이미지
+    @State private var replyTo: DAMessage?
+    @State private var mentionReplied = true
+    @State private var editing: DAMessage?
+    @State private var confirmDelete: DAMessage?
+    @State private var reactingTo: DAMessage?
+    @State private var viewer: DAViewerItem?
+    @State private var highlighted: String?
+
     private var channel: DAChannel? { client.channel(channelId) }
     private var list: [DAMessage] { client.messages[channelId] ?? [] }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                header
-                ForEach(Array(list.enumerated()), id: \.element.id) { index, message in
-                    DAMessageRow(message: message,
-                                 compact: isCompact(index),
-                                 onTapAuthor: { profileUser = $0 })
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    header
+                    ForEach(Array(list.enumerated()), id: \.element.id) { index, message in
+                        DAMessageRow(
+                            message: message,
+                            compact: isCompact(index),
+                            highlighted: highlighted == message.id || replyTo?.id == message.id || editing?.id == message.id,
+                            actions: actions(proxy: proxy))
+                            .id(message.id)
+                    }
                 }
+                .padding(.bottom, 8)
             }
-            .padding(.bottom, 8)
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
         }
-        .defaultScrollAnchor(.bottom)
-        .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) { composer }
         .overlay {
             if loading && list.isEmpty { ProgressView() }
@@ -42,13 +59,41 @@ struct DAChatView: View {
         .navigationTitle(channel.map { $0.kind == .text || $0.kind == .announcement ? "# \($0.title)" : $0.title } ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            guard list.isEmpty else { return }
-            loading = true
-            do { try await client.loadMessages(channel: channelId) } catch { problem = error.localizedDescription }
-            loading = false
+            client.activeChannel = channelId
+            if list.isEmpty {
+                loading = true
+                do { try await client.loadMessages(channel: channelId) } catch { problem = error.localizedDescription }
+                loading = false
+            }
+            client.ack(channel: channelId)
+        }
+        .onDisappear {
+            if client.activeChannel == channelId { client.activeChannel = nil }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { client.ack(channel: channelId) }
+        }
+        .onChange(of: draft) { _, text in
+            if editing == nil, !text.isEmpty { client.sendTyping(channel: channelId) }
         }
         .sheet(item: $profileUser) { user in
             DAProfileView(user: user)
+        }
+        .sheet(item: $reactingTo) { message in
+            DAEmojiPicker { emoji in react(emoji, on: message) }
+        }
+        .fullScreenCover(item: $viewer) { item in
+            DAImageViewer(item: item)
+        }
+        .confirmationDialog("이 메시지를 삭제할까요?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+                            titleVisibility: .visible, presenting: confirmDelete) { message in
+            Button("삭제", role: .destructive) {
+                Task {
+                    do { try await client.delete(message) } catch { problem = error.localizedDescription }
+                }
+            }
+        } message: { _ in
+            Text("삭제하면 되돌릴 수 없습니다.")
         }
         .alert("오류", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("확인", role: .cancel) {}
@@ -56,6 +101,48 @@ struct DAChatView: View {
             Text(problem ?? "")
         }
     }
+
+    // MARK: 메시지 동작
+
+    private func actions(proxy: ScrollViewProxy) -> DAMessageActions {
+        DAMessageActions(
+            myId: client.me?.id,
+            openProfile: { profileUser = $0 },
+            reply: { m in
+                editing = nil
+                replyTo = m
+                inputFocused = true
+            },
+            edit: { m in
+                replyTo = nil
+                editing = m
+                draft = m.content ?? ""
+                inputFocused = true
+            },
+            delete: { confirmDelete = $0 },
+            react: { emoji, m in react(emoji, on: m) },
+            pickReaction: { reactingTo = $0 },
+            openImage: { viewer = $0 },
+            jumpTo: { id in
+                guard list.contains(where: { $0.id == id }) else { return }
+                withAnimation { proxy.scrollTo(id, anchor: .center) }
+                highlighted = id
+                Task {
+                    try? await Task.sleep(for: .seconds(1.6))
+                    if highlighted == id { withAnimation { highlighted = nil } }
+                }
+            })
+    }
+
+    private func react(_ emoji: DAEmoji, on message: DAMessage) {
+        // 화면에 보이는 최신 상태로 (시트가 열린 사이 바뀌었을 수 있음)
+        let current = list.first { $0.id == message.id } ?? message
+        Task {
+            do { try await client.toggleReaction(emoji, on: current) } catch { problem = error.localizedDescription }
+        }
+    }
+
+    // MARK: 머리
 
     /// 맨 위: 이전 메시지 불러오기 / 채널 시작
     @ViewBuilder
@@ -89,19 +176,43 @@ struct DAChatView: View {
         }
     }
 
-    /// 같은 사람이 7분 안에 이어서 보낸 메시지는 이름·사진을 생략
+    /// 같은 사람이 7분 안에 이어서 보낸 메시지는 이름·사진을 생략 (답장은 항상 머리를 보임)
     private func isCompact(_ index: Int) -> Bool {
         guard index > 0 else { return false }
         let prev = list[index - 1], cur = list[index]
-        return prev.author?.id == cur.author?.id && cur.date.timeIntervalSince(prev.date) < 7 * 60
+        return !cur.isReply && prev.author?.id == cur.author?.id && cur.date.timeIntervalSince(prev.date) < 7 * 60
     }
 
+    // MARK: 입력창
+
     private var canSend: Bool {
-        !uploading && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !uploads.isEmpty)
+        !uploading && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!uploads.isEmpty && editing == nil))
     }
 
     private var composer: some View {
         VStack(spacing: 0) {
+            typingLine
+            if let replyTo {
+                contextBar(icon: "arrowshape.turn.up.left.fill",
+                           text: "\(replyTo.author?.displayName ?? "알 수 없음")님에게 답장") {
+                    Button {
+                        mentionReplied.toggle()
+                    } label: {
+                        Label(mentionReplied ? "알림 켬" : "알림 끔", systemImage: mentionReplied ? "at" : "at.badge.minus")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(mentionReplied ? DAStyle.accent : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                } onClose: {
+                    self.replyTo = nil
+                }
+            }
+            if editing != nil {
+                contextBar(icon: "pencil", text: "메시지 수정 중") { EmptyView() } onClose: {
+                    editing = nil
+                    draft = ""
+                }
+            }
             if !uploads.isEmpty {
                 DAUploadTray(uploads: $uploads)
             }
@@ -143,6 +254,55 @@ struct DAChatView: View {
         }
     }
 
+    /// "OO님이 입력 중…"
+    private var typingLine: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let names = client.typingNames(in: channelId, now: ctx.date)
+            if !names.isEmpty {
+                HStack(spacing: 6) {
+                    DATypingDots()
+                    Text(typingText(names))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private func typingText(_ names: [String]) -> AttributedString {
+        let joined: String
+        switch names.count {
+        case 1: joined = "**\(names[0])**님이"
+        case 2: joined = "**\(names[0])**님과 **\(names[1])**님이"
+        case 3: joined = "**\(names[0])**님, **\(names[1])**님, **\(names[2])**님이"
+        default: joined = "여러 명이"
+        }
+        return (try? AttributedString(markdown: joined + " 입력 중…")) ?? AttributedString(joined + " 입력 중…")
+    }
+
+    private func contextBar<Extra: View>(icon: String, text: String, @ViewBuilder extra: () -> Extra,
+                                         onClose: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.caption).foregroundStyle(DAStyle.accent)
+            Text(text).font(.caption.weight(.medium)).lineLimit(1)
+            Spacer()
+            extra()
+            Button(action: onClose) {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("취소")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(DAStyle.accent.opacity(0.08))
+    }
+
     private func add(_ upload: DAUpload) {
         guard uploads.count < 10 else {
             problem = "한 번에 10개까지 보낼 수 있습니다."
@@ -162,10 +322,9 @@ struct DAChatView: View {
                     .foregroundStyle(.secondary)
             }
             .accessibilityLabel("첨부")
-            .disabled(uploading)
+            .disabled(uploading || editing != nil)
 
-            TextField("\(channel.map { $0.kind == .dm ? "@" + $0.title : "#" + $0.title } ?? "")에 메시지 보내기",
-                      text: $draft, axis: .vertical)
+            TextField(placeholder, text: $draft, axis: .vertical)
                 .lineLimit(1...6)
                 .focused($inputFocused)
                 .padding(.horizontal, 14)
@@ -173,31 +332,54 @@ struct DAChatView: View {
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .onSubmit(send)
             Button(action: send) {
-                Image(systemName: "arrow.up.circle.fill")
+                Image(systemName: editing == nil ? "arrow.up.circle.fill" : "checkmark.circle.fill")
                     .font(.system(size: 32))
             }
             .disabled(!canSend)
-            .accessibilityLabel("보내기")
+            .accessibilityLabel(editing == nil ? "보내기" : "수정 저장")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
     }
 
+    private var placeholder: String {
+        if editing != nil { return "메시지 수정" }
+        guard let channel else { return "메시지 보내기" }
+        return (channel.kind == .dm ? "@" : "#") + channel.title + "에 메시지 보내기"
+    }
+
     private func send() {
         guard canSend else { return }
+
+        if let editing {
+            let text = draft
+            self.editing = nil
+            draft = ""
+            Task {
+                do { try await client.edit(editing, to: text) } catch { problem = error.localizedDescription }
+            }
+            return
+        }
+
         if let big = uploads.first(where: { $0.data.count > DAUpload.sizeLimit }) {
             problem = "\(big.filename)이(가) 10MB보다 큽니다 (\(big.sizeText)). 빼고 보내 주세요."
             return
         }
         let text = draft
         let files = uploads
+        let reply = replyTo
+        let ping = mentionReplied
         draft = ""
         uploads = []
+        replyTo = nil
         if !files.isEmpty { uploading = true }
         Task {
-            do { try await client.send(text, channel: channelId, files: files) } catch {
+            do {
+                try await client.send(text, channel: channelId, files: files, replyTo: reply, mentionReplied: ping)
+            } catch {
                 draft = text
                 uploads = files
+                replyTo = reply
                 problem = error.localizedDescription
             }
             uploading = false
@@ -205,195 +387,19 @@ struct DAChatView: View {
     }
 }
 
-// MARK: - 메시지 한 줄
-
-private struct DAMessageRow: View {
-    @Environment(DiscordAltClient.self) private var client
-    let message: DAMessage
-    let compact: Bool
-    let onTapAuthor: (DAUser) -> Void
-
-    private var pending: Bool { message.nonce?.stringValue == message.id }
-
+/// 입력 중 점 세 개
+private struct DATypingDots: View {
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            if compact {
-                Color.clear.frame(width: 40, height: 1)
-            } else {
-                Button { if let a = message.author { onTapAuthor(a) } } label: {
-                    DAAvatar(user: message.author, size: 40)
-                }
-                .buttonStyle(.plain)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                if !compact {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(message.author?.displayName ?? "알 수 없음")
-                            .font(.subheadline.weight(.semibold))
-                        if message.author?.bot == true {
-                            Text("봇")
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 4)
-                                .background(DAStyle.accent, in: RoundedRectangle(cornerRadius: 3))
-                                .foregroundStyle(.white)
-                        }
-                        Text(message.date, format: .dateTime.month().day().hour().minute())
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                if let text = message.content, !text.isEmpty {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(DAMarkup.render(text, message: message, client: client))
-                            .font(.body)
-                            .textSelection(.enabled)
-                        if message.editedTimestamp != nil {
-                            Text("(수정됨)").font(.caption2).foregroundStyle(.tertiary)
-                        }
-                    }
-                }
-
-                ForEach(message.attachments ?? []) { att in
-                    DAAttachmentView(attachment: att)
-                }
-                ForEach(Array((message.embeds ?? []).enumerated()), id: \.offset) { _, embed in
-                    DAEmbedView(embed: embed)
-                }
-                ForEach(message.stickerItems ?? []) { sticker in
-                    if let url = sticker.imageURL {
-                        DARemoteImage(url: url, contentMode: .fit) { Color.clear }
-                            .frame(width: 160, height: 160)
-                    } else {
-                        Label(sticker.name, systemImage: "face.smiling")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+        TimelineView(.animation(minimumInterval: 0.2)) { ctx in
+            let phase = Int(ctx.date.timeIntervalSinceReferenceDate * 3) % 3
+            HStack(spacing: 3) {
+                ForEach(0..<3) { i in
+                    Circle()
+                        .fill(Color.secondary)
+                        .frame(width: 5, height: 5)
+                        .opacity(i == phase ? 1 : 0.35)
                 }
             }
-            .opacity(pending ? 0.5 : 1)
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, compact ? 2 : 12)
-    }
-}
-
-private struct DAAttachmentView: View {
-    let attachment: DAAttachment
-
-    var body: some View {
-        if attachment.isImage, let url = attachment.imageURL {
-            let w = CGFloat(attachment.width ?? 400), h = CGFloat(attachment.height ?? 300)
-            let scale = min(1, 360 / max(w, 1), 320 / max(h, 1))
-            DARemoteImage(url: url, contentMode: .fit) {
-                RoundedRectangle(cornerRadius: 8).fill(Color(.secondarySystemBackground))
-            }
-            .frame(width: w * scale, height: h * scale)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        } else if let url = URL(string: attachment.url) {
-            Link(destination: url) {
-                Label(attachment.filename, systemImage: "doc")
-                    .padding(10)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
-            }
-        }
-    }
-}
-
-private struct DAEmbedView: View {
-    let embed: DAEmbed
-
-    var body: some View {
-        let bar = embed.color.map { Color(rgb: $0) } ?? Color(.systemGray3)
-        // 이미지만 있는 링크 미리보기(gifv/image)는 이미지로만 보여 줌
-        if embed.title == nil, embed.description == nil, let media = embed.image ?? embed.thumbnail, let url = media.displayURL {
-            DARemoteImage(url: url, contentMode: .fit) { Color(.secondarySystemBackground) }
-                .frame(maxWidth: 360, maxHeight: 320)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        } else if embed.title != nil || embed.description != nil {
-            HStack(alignment: .top, spacing: 0) {
-                bar.frame(width: 4)
-                VStack(alignment: .leading, spacing: 6) {
-                    if let name = embed.provider?.name ?? embed.author?.name {
-                        Text(name).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let title = embed.title {
-                        if let s = embed.url, let url = URL(string: s) {
-                            Link(title, destination: url).font(.subheadline.weight(.semibold))
-                        } else {
-                            Text(title).font(.subheadline.weight(.semibold))
-                        }
-                    }
-                    if let d = embed.description {
-                        Text(DAMarkup.plain(d)).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    if let url = embed.image?.displayURL {
-                        DARemoteImage(url: url, contentMode: .fit) { Color.clear }
-                            .frame(maxWidth: 340, maxHeight: 260)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
-                }
-                .padding(10)
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: 420, alignment: .leading)
-            .background(Color(.secondarySystemBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-    }
-}
-
-extension Color {
-    init(rgb: Int) {
-        self.init(red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255, blue: Double(rgb & 0xFF) / 255)
-    }
-}
-
-// MARK: - 메시지 글자 변환
-
-/// 멘션·채널·커스텀 이모지 표기를 읽을 수 있게 바꾸고, 기본 마크다운(굵게·기울임·코드·링크)을 적용
-@MainActor
-enum DAMarkup {
-    static func render(_ text: String, message: DAMessage, client: DiscordAltClient) -> AttributedString {
-        var s = text
-        // <@id>, <@!id> → @이름
-        s = replace(#"<@!?(\d+)>"#, in: s) { id in
-            let user = message.mentions?.first { $0.id == id }
-            return "**@\(user?.displayName ?? "알 수 없음")**"
-        }
-        // <#id> → #채널
-        s = replace(#"<#(\d+)>"#, in: s) { id in "**#\(client.channel(id)?.name ?? "알 수 없음")**" }
-        // <@&id> → @역할
-        s = replace(#"<@&(\d+)>"#, in: s) { _ in "**@역할**" }
-        s = plain(s)
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: s, options: options)) ?? AttributedString(text)
-    }
-
-    /// 커스텀 이모지 <:이름:id> / <a:이름:id> → :이름:, 타임스탬프 <t:초:형식> → 날짜
-    nonisolated static func plain(_ text: String) -> String {
-        var s = replace(#"<a?:(\w+):\d+>"#, in: text) { ":\($0):" }
-        s = replace(#"<t:(-?\d+)(?::\w)?>"#, in: s) { sec in
-            guard let v = Double(sec) else { return sec }
-            return Date(timeIntervalSince1970: v).formatted(date: .abbreviated, time: .shortened)
-        }
-        return s
-    }
-
-    /// 첫 번째 캡처 그룹을 받아 바꿀 글자를 돌려줌
-    nonisolated private static func replace(_ pattern: String, in text: String, with transform: (String) -> String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
-        let ns = text as NSString
-        var result = ""
-        var last = 0
-        for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            result += ns.substring(with: NSRange(location: last, length: m.range.location - last))
-            result += transform(ns.substring(with: m.range(at: 1)))
-            last = m.range.location + m.range.length
-        }
-        result += ns.substring(from: last)
-        return result
     }
 }

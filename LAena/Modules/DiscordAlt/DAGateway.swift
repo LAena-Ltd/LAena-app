@@ -22,9 +22,28 @@ actor DAGateway {
         case relationshipAdd(DARelationship)
         case relationshipRemove(String)
         case channelCreate(DAChannel)
+        case reactionAdd(DAReactionEvent)
+        case reactionRemove(DAReactionEvent)
+        case typing(DATypingEvent)
+        case messageAck(DAMessageAck)
+    }
+
+    /// 내 상태 (Identify와 상태 변경 때 보냄)
+    struct Presence: Equatable {
+        var status: String = "online"
+        var customStatus: String?
+
+        var payload: [String: Any] {
+            var activities: [[String: Any]] = []
+            if let customStatus, !customStatus.isEmpty {
+                activities.append(["name": "Custom Status", "type": 4, "state": customStatus])
+            }
+            return ["status": status, "since": 0, "activities": activities, "afk": false]
+        }
     }
 
     private let session: DASession
+    private var presence: Presence
     private let onEvent: @MainActor (Event) -> Void
 
     private var task: URLSessionWebSocketTask?
@@ -43,8 +62,9 @@ actor DAGateway {
         return URLSession(configuration: c)
     }()
 
-    init(session: DASession, onEvent: @escaping @MainActor (Event) -> Void) {
+    init(session: DASession, presence: Presence, onEvent: @escaping @MainActor (Event) -> Void) {
         self.session = session
+        self.presence = presence
         self.onEvent = onEvent
     }
 
@@ -242,6 +262,14 @@ actor DAGateway {
             if let v = body(DARelationshipRemove.self) { emit(.relationshipRemove(v.id)) }
         case "CHANNEL_CREATE":
             if let v = body(DAChannel.self) { emit(.channelCreate(v)) }
+        case "MESSAGE_REACTION_ADD":
+            if let v = body(DAReactionEvent.self) { emit(.reactionAdd(v)) }
+        case "MESSAGE_REACTION_REMOVE":
+            if let v = body(DAReactionEvent.self) { emit(.reactionRemove(v)) }
+        case "TYPING_START":
+            if let v = body(DATypingEvent.self) { emit(.typing(v)) }
+        case "MESSAGE_ACK":
+            if let v = body(DAMessageAck.self) { emit(.messageAck(v)) }
         default:
             break
         }
@@ -285,11 +313,17 @@ actor DAGateway {
                 "token": session.token,
                 "capabilities": 0,
                 "properties": session.properties,
-                "presence": ["status": "unknown", "since": 0, "activities": [], "afk": false],
+                "presence": presence.payload,
                 "compress": false,
                 "client_state": ["guild_versions": [String: Any]()],
             ] as [String: Any],
         ])
+    }
+
+    /// 내 상태 바꾸기 (op 3)
+    func updatePresence(_ presence: Presence) {
+        self.presence = presence
+        send(["op": 3, "d": presence.payload])
     }
 
     private func sendResume() {

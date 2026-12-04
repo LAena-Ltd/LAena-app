@@ -21,6 +21,18 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.3", date: "2026년 12월 5일", changes: [
+            .init(kind: .new, module: .discordAlt, text: "답장: 메시지를 길게 눌러 답장하고, 답장한 원래 메시지를 위에 보여 줍니다. 누르면 그 메시지로 이동합니다."),
+            .init(kind: .new, module: .discordAlt, text: "메시지를 길게 누르면 반응 달기·답장·복사·수정·삭제를 할 수 있습니다."),
+            .init(kind: .new, module: .discordAlt, text: "반응(리액션)을 보고 눌러서 달거나 뗄 수 있습니다. 서버 커스텀 이모지도 고를 수 있어요."),
+            .init(kind: .new, module: .discordAlt, text: "커스텀 이모지가 글자 대신 그림으로 보이고, 이모지만 보낸 메시지는 크게 보입니다. GIF·움직이는 프사·Tenor GIF도 움직입니다."),
+            .init(kind: .new, module: .discordAlt, text: "이미지를 누르면 전체 화면으로 크게 보고, 확대하고, 사진 앱에 저장하거나 공유할 수 있습니다."),
+            .init(kind: .new, module: .discordAlt, text: "\"OO님이 입력 중…\"이 보입니다."),
+            .init(kind: .new, module: .discordAlt, text: "안 읽은 서버·채널·DM은 굵게, 멘션은 빨간 숫자로 표시합니다. LAena 탭에도 멘션 수가 뜹니다."),
+            .init(kind: .new, module: .discordAlt, text: "나를 부르거나 DM이 오면 알림을 보냅니다. 누르면 그 채팅이 열립니다. (LAena가 켜져 있을 때만)"),
+            .init(kind: .new, module: .discordAlt, text: "왼쪽 아래 내 프로필을 눌러 상태(온라인·자리 비움·방해 금지·오프라인 표시)와 사용자 지정 상태를 바꿀 수 있습니다."),
+            .init(kind: .improved, module: .discordAlt, text: "이미지를 한 번 받으면 기억해 두어 스크롤이 더 부드럽습니다."),
+        ]),
         LAenaRelease(version: "1.2", date: "2026년 12월 5일", changes: [
             .init(kind: .new, module: nil, text: "업데이트하면 무엇이 달라졌는지 이 화면에서 볼 수 있습니다. 설정 › 새로운 기능에서도 다시 볼 수 있어요."),
             .init(kind: .new, module: .discordAlt, text: "사진·동영상·파일을 보낼 수 있습니다. 입력창 왼쪽 ＋ 버튼을 누르세요. (파일당 10MB, 한 번에 10개)"),

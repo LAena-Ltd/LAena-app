@@ -53,6 +53,11 @@ struct DARest {
                                          contentType: "multipart/form-data; boundary=\(boundary)"))
     }
 
+    /// 아무 메서드로 JSON을 보내고 JSON을 받음 (PATCH 등)
+    func json<T: Decodable>(_ method: String, _ path: String, body: [String: Any]) async throws -> T {
+        try decode(try await send(method, path, body: body))
+    }
+
     /// 본문이 없는 응답 (204)
     func call(_ method: String, _ path: String, body: [String: Any]? = nil) async throws {
         _ = try await send(method, path, body: body)

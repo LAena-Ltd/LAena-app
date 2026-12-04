@@ -18,24 +18,8 @@ enum DAStyle {
         case "online": "온라인"
         case "idle": "자리 비움"
         case "dnd": "방해 금지"
+        case "invisible": "오프라인 표시"
         default: "오프라인"
-        }
-    }
-}
-
-/// 원격 이미지 (실패하면 대체 화면)
-struct DARemoteImage<Placeholder: View>: View {
-    let url: URL?
-    var contentMode: ContentMode = .fill
-    @ViewBuilder var placeholder: () -> Placeholder
-
-    var body: some View {
-        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.15))) { phase in
-            if let image = phase.image {
-                image.resizable().aspectRatio(contentMode: contentMode)
-            } else {
-                placeholder()
-            }
         }
     }
 }
@@ -111,5 +95,28 @@ struct DAStatusBar: View {
             Text(text).font(.caption).foregroundStyle(color)
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// 안 읽음 표시: 멘션이 있으면 빨간 숫자, 없으면 점
+struct DAUnreadBadge: View {
+    let unread: Bool
+    let mentions: Int
+
+    var body: some View {
+        if mentions > 0 {
+            Text(mentions > 99 ? "99+" : "\(mentions)")
+                .font(.caption2.weight(.bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .frame(minWidth: 18, minHeight: 18)
+                .background(Color.red, in: Capsule())
+                .accessibilityLabel("멘션 \(mentions)개")
+        } else if unread {
+            Circle()
+                .fill(Color.primary)
+                .frame(width: 8, height: 8)
+                .accessibilityLabel("안 읽음")
+        }
     }
 }
