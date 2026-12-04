@@ -1,0 +1,13 @@
+# macOS / exFAT
+.DS_Store
+._*
+
+# Xcode
+xcuserdata/
+DerivedData/
+build/
+*.xcuserstate
+
+# Windows host (Rust) 빌드 결과물
+Windows/target/
+*.exe
