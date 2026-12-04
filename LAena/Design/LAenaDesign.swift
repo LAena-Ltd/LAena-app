@@ -2,7 +2,8 @@ import SwiftUI
 
 // MARK: - 디자인 원칙
 //
-// 흑백 + 시스템 강조색 하나. 그라데이션·네온·그림자 효과는 쓰지 않습니다.
+// LAena 자체(홈·설정·로고)는 흑백 + 시스템 강조색. 그라데이션·네온 효과는 쓰지 않습니다.
+// 안에 든 앱(PadDesk·Tiger…)은 원래 아이콘과 고유 색을 유지합니다 (아이콘, 그 앱으로 가는 버튼).
 // 면은 Liquid Glass(iOS 26+), 그 이전 버전은 시스템 머티리얼로 대신합니다.
 // 로고(독수리 마크·LAena 글자)는 템플릿 이미지라 라이트/다크에 맞춰 색이 바뀝니다.
 
@@ -128,17 +129,20 @@ struct LAenaLockup: View {
 
 // MARK: - 모듈 아이콘
 
-/// 단색 심볼을 담은 유리 타일
+/// 각 앱의 원래 아이콘 (앱마다 고유 색을 그대로 유지)
 struct ModuleIcon: View {
     let module: LAenaModule
     var size: CGFloat = 52
 
     var body: some View {
-        Image(systemName: module.symbol)
-            .font(.system(size: size * 0.42, weight: .regular))
-            .foregroundStyle(.primary)
+        let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+        Image(module.iconAsset)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFill()
             .frame(width: size, height: size)
-            .glassBackground(in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5) }
             .accessibilityHidden(true)
     }
 }

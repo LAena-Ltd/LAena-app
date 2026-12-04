@@ -28,32 +28,38 @@ enum HostModule: String, CaseIterable, Identifiable {
         case .tiger: "photo.stack"
         }
     }
-}
 
-// MARK: - 유리 재질 (macOS 26+는 Liquid Glass, 이전 버전은 머티리얼)
+    /// 원래 앱 아이콘 (Assets) — iPad의 LAena와 같은 아이콘
+    var iconAsset: String {
+        switch self {
+        case .padDesk: "PadDeskIcon"
+        case .tiger: "TigerIcon"
+        }
+    }
 
-extension View {
-    @ViewBuilder
-    func hostGlass<S: Shape>(in shape: S) -> some View {
-        if #available(macOS 26.0, *) {
-            self.glassEffect(.regular, in: shape)
-        } else {
-            self.background(.regularMaterial, in: shape)
+    /// 앱 고유 색 (원래 아이콘에서 뽑은 색)
+    var color: Color {
+        switch self {
+        case .padDesk: Color(red: 0.083, green: 0.588, blue: 0.855)   // #1595D9
+        case .tiger: Color(red: 0.998, green: 0.568, blue: 0.131)     // #FE9021
         }
     }
 }
 
-/// 서비스 아이콘: 단색 심볼을 담은 유리 타일
+/// 서비스 아이콘: 각 앱의 원래 아이콘 (고유 색 유지)
 struct HostModuleBadge: View {
     let module: HostModule
     var size: CGFloat = 28
 
     var body: some View {
-        Image(systemName: module.symbol)
-            .font(.system(size: size * 0.44, weight: .regular))
-            .foregroundStyle(.primary)
+        let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+        Image(module.iconAsset)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFill()
             .frame(width: size, height: size)
-            .hostGlass(in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5) }
             .accessibilityHidden(true)
     }
 }

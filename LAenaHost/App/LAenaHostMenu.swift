@@ -59,6 +59,7 @@ struct LAenaHostMenu: View {
                 Toggle("사진 공유", isOn: Binding(
                     get: { photos.isEnabled },
                     set: { photos.setEnabled($0) }))
+                    .tint(HostModule.tiger.color)
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .labelsHidden()

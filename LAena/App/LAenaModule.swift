@@ -24,8 +24,12 @@ struct LAenaModule: Identifiable, Hashable {
     /// 버튼에 들어가는 짧은 이름
     let shortTitle: String
     let summary: String
-    /// 단색 SF Symbol (아이콘·탭·버튼 공통)
+    /// SF Symbol (탭·버튼)
     let symbol: String
+    /// 원래 앱 아이콘 (Assets)
+    let iconAsset: String
+    /// 앱 고유 색 (원래 아이콘에서 뽑은 색). 버튼 등 그 앱으로 가는 곳에 씀
+    let color: Color
 
     var id: LAenaTab { tab }
 
@@ -35,7 +39,9 @@ struct LAenaModule: Identifiable, Hashable {
         title: "원격 화면",
         shortTitle: "원격 화면",
         summary: "Mac·PC 화면을 iPad에서 저지연으로 조작합니다. 키보드·트랙패드·소리까지.",
-        symbol: "macbook.and.ipad")
+        symbol: "macbook.and.ipad",
+        iconAsset: "PadDeskIcon",
+        color: Color(red: 0.083, green: 0.588, blue: 0.855))   // #1595D9
 
     static let tiger = LAenaModule(
         tab: .tiger,
@@ -43,7 +49,9 @@ struct LAenaModule: Identifiable, Hashable {
         title: "사진 가져오기",
         shortTitle: "사진",
         summary: "Mac에 있는 사진 폴더를 둘러보고 원본 그대로 iPad로 가져옵니다.",
-        symbol: "photo.stack")
+        symbol: "photo.stack",
+        iconAsset: "TigerIcon",
+        color: Color(red: 0.998, green: 0.568, blue: 0.131))   // #FE9021
 
     static let all: [LAenaModule] = [.padDesk, .tiger]
 }

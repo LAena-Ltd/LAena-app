@@ -56,7 +56,9 @@ Tools/build-check.sh
 
 ## 디자인
 
-- 흑백 + 시스템 강조색 하나. 그라데이션·네온 효과는 쓰지 않습니다.
+- LAena 자체(홈·설정·로고)는 흑백 + 시스템 강조색. 그라데이션·네온 효과는 쓰지 않습니다.
+- 안에 든 앱은 원래 아이콘과 고유 색을 그대로 씁니다 (PadDesk 파랑 `#1595D9`, Tiger 주황 `#FE9021`).
+  아이콘, 그 앱으로 바로 가는 버튼, 그 앱의 스위치에 들어갑니다.
 - 카드·아이콘 타일·버튼은 Liquid Glass(iOS·macOS 26+), 이전 버전은 시스템 머티리얼.
 - 로고 원본은 `Branding/laena-logo-source.png`. `swift Tools/make-icons.swift`를 실행하면 배경을 지우고
   앱 아이콘(iPad 라이트·다크·틴트, Mac), 앱 안 로고, 메뉴 막대 아이콘, 투명 로고 PNG(`Branding/`)를 다시 만듭니다.

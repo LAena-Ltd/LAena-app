@@ -197,8 +197,8 @@ private struct DeviceCard: View {
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, minHeight: 30)
                     }
-                    .laenaGlassButton()
-                    .tint(.primary)
+                    .laenaGlassButton(prominent: true)
+                    .tint(module.color)
                 }
             }
         }

@@ -90,6 +90,7 @@ struct TigerHostPane: View {
                 set: { host.setEnabled($0) }
             ))
             .toggleStyle(.switch)
+            .tint(HostModule.tiger.color)
             .labelsHidden()
             .controlSize(.large)
         }
