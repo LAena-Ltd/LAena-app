@@ -59,14 +59,15 @@ struct GallerySettingsView: View {
                             Text($0.pickerTitle).tag($0)
                         }
                     }
-                    Picker("직접 분석 페르소나", selection: $caption.directPersona) {
-                        ForEach(GalleryDirectAnalysis.Persona.allCases, id: \.self) {
-                            Text($0.title).tag($0)
+                    Picker("페르소나", selection: $caption.directPersonaID) {
+                        ForEach(caption.directPersonas) {
+                            Text($0.name).tag($0.id)
                         }
                     }
-                    if caption.directPersona == .custom {
-                        TextField("말투와 역할을 입력", text: $caption.directCustomPersona, axis: .vertical)
-                            .lineLimit(3...6)
+                    NavigationLink {
+                        GalleryPersonaListView()
+                    } label: {
+                        LabeledContent("페르소나 관리", value: "\(caption.directPersonas.count)개")
                     }
                     LabeledContent("Gemini API 키", value: caption.hasDirectAPIKey ? "저장됨" : "등록 안 됨")
                     SecureField(caption.hasDirectAPIKey ? "새 Gemini API 키" : "Gemini API 키 입력", text: $directAPIKey)
@@ -94,7 +95,7 @@ struct GallerySettingsView: View {
                 } header: {
                     Text("API 직접 분석")
                 } footer: {
-                    Text("키는 이 iPad의 키체인에 저장됩니다. 그림에서 ‘API 직접 분석’을 요청하면 선택한 이미지가 Gemini로 전송됩니다. API 계정에 사용량이 집계됩니다.")
+                    Text("키는 이 iPad의 키체인에 저장됩니다. 직접 분석을 요청하면 그림이 Gemini로 전송됩니다. 유료 프로젝트의 API 키를 쓰면 Hydrogen도 사용량에 따라 과금됩니다.")
                 }
 
                 Section {

@@ -100,6 +100,8 @@ final class GalleryStore {
     private func loadPage(_ token: Int) async {
         if feed.isLocal {
             hasMore = false
+            // 사이트에서 받던 중에 바꿨으면 그 요청이 끝나도 표시를 끄지 않으므로 여기서 끔
+            isLoading = false
             return
         }
         isLoading = true

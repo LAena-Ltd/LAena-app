@@ -71,7 +71,7 @@ struct GalleryQueueView: View {
         case .translate:
             return "번역만"
         case .direct(let options):
-            return "\(options.model.title) · \(options.persona.title)"
+            return "\(options.model.title) · \(options.persona.name)"
         case .persona(let id):
             let name = caption.personas.first { $0.id == id }?.name ?? id
             return "페르소나 · \(name)"

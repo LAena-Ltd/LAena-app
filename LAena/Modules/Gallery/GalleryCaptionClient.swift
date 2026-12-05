@@ -40,15 +40,46 @@ final class GalleryCaptionClient {
     var directModel: GalleryDirectAnalysis.Model {
         didSet { UserDefaults.standard.set(directModel.rawValue, forKey: Keys.directModel) }
     }
-    var directPersona: GalleryDirectAnalysis.Persona {
-        didSet { UserDefaults.standard.set(directPersona.rawValue, forKey: Keys.directPersona) }
+    /// 직접 만든 페르소나 (기본 셋 뒤에 붙음). 여러 개 저장해 두고 골라 씀
+    var directCustomPersonas: [GalleryDirectAnalysis.Persona] {
+        didSet { saveDirectPersonas() }
     }
-    var directCustomPersona: String {
-        didSet { UserDefaults.standard.set(directCustomPersona, forKey: Keys.directCustomPersona) }
+    /// 지금 고른 페르소나
+    var directPersonaID: String {
+        didSet { UserDefaults.standard.set(directPersonaID, forKey: Keys.directPersonaID) }
+    }
+
+    var directPersonas: [GalleryDirectAnalysis.Persona] {
+        GalleryDirectAnalysis.Persona.builtIns + directCustomPersonas
+    }
+
+    var directPersona: GalleryDirectAnalysis.Persona {
+        get { directPersonas.first { $0.id == directPersonaID } ?? .neutral }
+        set { directPersonaID = newValue.id }
     }
 
     var directOptions: GalleryDirectAnalysis.Options {
-        .init(model: directModel, persona: directPersona, customPersona: directCustomPersona)
+        .init(model: directModel, persona: directPersona)
+    }
+
+    /// 새로 만들거나 고친 페르소나 저장 (기본 셋은 고치지 않음)
+    func upsertDirectPersona(_ persona: GalleryDirectAnalysis.Persona) {
+        guard !persona.isBuiltIn else { return }
+        if let index = directCustomPersonas.firstIndex(where: { $0.id == persona.id }) {
+            directCustomPersonas[index] = persona
+        } else {
+            directCustomPersonas.append(persona)
+        }
+    }
+
+    func deleteDirectPersona(_ id: String) {
+        directCustomPersonas.removeAll { $0.id == id }
+        if directPersonaID == id { directPersonaID = GalleryDirectAnalysis.Persona.neutral.id }
+    }
+
+    private func saveDirectPersonas() {
+        guard let data = try? JSONEncoder().encode(directCustomPersonas) else { return }
+        UserDefaults.standard.set(data, forKey: Keys.directPersonas)
     }
 
     private enum Keys {
@@ -57,8 +88,11 @@ final class GalleryCaptionClient {
         static let kind = "gallery.commentKind"
         static let directAPIKey = "gallery.directAnalysis.gemini"
         static let directModel = "gallery.directAnalysis.model"
+        /// 예전(1.4.10~1.4.11): 기본 셋 중 하나 또는 custom + 직접 입력 한 개
         static let directPersona = "gallery.directAnalysis.persona"
         static let directCustomPersona = "gallery.directAnalysis.customPersona"
+        static let directPersonas = "gallery.directAnalysis.personas"
+        static let directPersonaID = "gallery.directAnalysis.personaID"
     }
 
     private static let session: URLSession = {
@@ -74,8 +108,22 @@ final class GalleryCaptionClient {
         personaID = UserDefaults.standard.string(forKey: Keys.persona) ?? "curator"
         kind = GalleryCommentSelection.Kind(rawValue: UserDefaults.standard.string(forKey: Keys.kind) ?? "") ?? .persona
         directModel = GalleryDirectAnalysis.Model(rawValue: UserDefaults.standard.string(forKey: Keys.directModel) ?? "") ?? .hydrogen
-        directPersona = GalleryDirectAnalysis.Persona(rawValue: UserDefaults.standard.string(forKey: Keys.directPersona) ?? "") ?? .neutral
-        directCustomPersona = UserDefaults.standard.string(forKey: Keys.directCustomPersona) ?? ""
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: Keys.directPersonas),
+           let saved = try? JSONDecoder().decode([GalleryDirectAnalysis.Persona].self, from: data) {
+            directCustomPersonas = saved
+            directPersonaID = defaults.string(forKey: Keys.directPersonaID) ?? GalleryDirectAnalysis.Persona.neutral.id
+        } else {
+            // 예전 설정: '직접 입력' 한 개를 첫 내 페르소나로 옮김
+            let oldText = (defaults.string(forKey: Keys.directCustomPersona) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let migrated = oldText.isEmpty ? [] : [GalleryDirectAnalysis.Persona.new(name: "내 페르소나", instruction: oldText)]
+            directCustomPersonas = migrated
+            let old = defaults.string(forKey: Keys.directPersona) ?? ""
+            directPersonaID = old == "custom" ? (migrated.first?.id ?? GalleryDirectAnalysis.Persona.neutral.id)
+                : (GalleryDirectAnalysis.Persona.builtIns.first { $0.id == old }?.id ?? GalleryDirectAnalysis.Persona.neutral.id)
+            saveDirectPersonas()
+            defaults.set(directPersonaID, forKey: Keys.directPersonaID)
+        }
     }
 
     var baseURL: URL? {
@@ -147,7 +195,16 @@ final class GalleryCaptionClient {
         return PersonaResult(key: post.id, persona: GalleryCommentSelection.directID, text: text, caption: "",
                              provider: .gemini, refused: false, cached: false,
                              seconds: Date().timeIntervalSince(started),
-                             analysisModel: options.model.title, analysisPersona: options.persona.title)
+                             analysisModel: options.model.title, analysisPersona: options.persona.name)
+    }
+
+    /// 분석에 이어 이 그림을 두고 대화. `history`는 첫 분석 답부터 마지막 질문까지
+    func directChat(for post: GalleryPost, localImage: URL?, history: [GalleryDirectAnalysis.Turn],
+                    options: GalleryDirectAnalysis.Options) async throws -> GalleryDirectAnalysis.Reply {
+        guard let key = KeychainStore.load(account: Keys.directAPIKey) else {
+            throw GalleryDirectAnalysis.Failure.noKey
+        }
+        return try await GalleryDirectAnalysis.chat(post, localImage: localImage, history: history, key: key, options: options)
     }
 
     /// 페르소나 코멘트. `onlySaved`면 Mac에 저장된 것만 확인하고 없으면 nil (모델을 켜지 않음)

@@ -21,6 +21,11 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.4.12", date: "2026년 12월 6일", changes: [
+            .init(kind: .new, module: .gallery, text: "그림과 대화: API 직접 분석 결과 밑의 '이 그림에 대해 더 물어보기'로 Gemini와 이어서 대화합니다. 보낼 때마다 그림과 지난 대화를 함께 보내서 앞의 맥락을 기억해요."),
+            .init(kind: .new, module: .gallery, text: "대화는 그림과 함께 분석함에 저장되고, 다시 열면 이어서 할 수 있습니다. 대화가 있는 그림은 목록에 말풍선 표시가 붙어요."),
+            .init(kind: .new, module: .gallery, text: "페르소나 여러 개: 갤러리 설정 › 페르소나 관리에서 말투와 역할을 여러 개 만들어 두고 골라 씁니다. 분석 화면과 대화 중에 바로 바꿀 수 있고, 답을 길게 눌러 다른 페르소나로 다시 받을 수도 있어요."),
+        ]),
         LAenaRelease(version: "1.4.11", date: "2026년 12월 6일", changes: [
             .init(kind: .fixed, module: .gallery, text: "분석함에서 그림을 열면 해당 그림에 저장된 코멘트의 탭이 선택됩니다. 저장된 결과를 볼 때 번역이 자동으로 다시 시작되던 문제를 고쳤습니다."),
         ]),

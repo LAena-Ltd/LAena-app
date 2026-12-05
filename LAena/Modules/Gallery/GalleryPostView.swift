@@ -215,6 +215,7 @@ private struct GalleryCommentSection: View {
     @State private var problem: String?
     @State private var started: Date?
     @State private var showSettings = false
+    @State private var showPersonas = false
     @State private var selectedComment: GalleryCommentSelection?
 
     /// 번역 기다리는 영어 설명
@@ -286,6 +287,9 @@ private struct GalleryCommentSection: View {
                     .pickerStyle(.menu)
                     .disabled(working)
                 } else if selection.kind == .direct {
+                    GalleryPersonaMenu(showManager: $showPersonas)
+                        .font(.subheadline)
+                        .disabled(working)
                     Button {
                         showSettings = true
                     } label: {
@@ -345,6 +349,10 @@ private struct GalleryCommentSection: View {
         }
         .sheet(isPresented: $showSettings) {
             GallerySettingsView().galleryLockCover()
+        }
+        .sheet(isPresented: $showPersonas) {
+            NavigationStack { GalleryPersonaListView() }
+                .galleryLockCover()
         }
         .onAppear {
             if fromArchive, selectedComment == nil { selectedComment = selection }
@@ -431,6 +439,11 @@ private struct GalleryCommentSection: View {
             }
             archiveRow(result)
                 .padding(.top, 4)
+            if result.persona == GalleryCommentSelection.directID, !working {
+                // 분석에 이어 이 그림을 두고 대화 (분석함에 저장)
+                GalleryChatEntry(post: post, analysis: result)
+                    .padding(.top, 4)
+            }
         }
     }
 
@@ -538,7 +551,7 @@ private struct GalleryCommentSection: View {
         case .translate:
             return "\(service)의 로컬 모델이 그림을 영어로 자세히 설명하고, 이 iPad가 그대로 한국어로 번역합니다. 외부 AI를 거치지 않아 거절이나 순화가 없습니다. 처음 한 번은 번역 언어를 내려받을지 묻습니다." + save
         case .direct:
-            return "\(caption.directModel.title) · \(caption.directPersona.title). 이 iPad가 그림을 Gemini에 보냅니다." + save
+            return "\(caption.directModel.title) · \(caption.directPersona.name). 이 iPad가 그림을 Gemini에 보냅니다. 유료 프로젝트는 사용량에 따라 과금됩니다." + save
         }
     }
 

@@ -15,6 +15,8 @@ final class GalleryArchive {
         var fileName: String
         var savedAt: Date
         var bytes: Int
+        /// API 직접 분석에 이어 나눈 대화 (첫 분석 답부터). 없으면 nil
+        var chat: [GalleryChatMessage]? = nil
 
         var id: String { post.id }
     }
@@ -79,6 +81,18 @@ final class GalleryArchive {
     }
 
     var totalBytes: Int { entries.reduce(0) { $0 + $1.bytes } }
+
+    /// 이 그림을 두고 나눈 대화 (분석함에 없으면 빈 목록)
+    func chat(for post: GalleryPost) -> [GalleryChatMessage] {
+        entry(for: post)?.chat ?? []
+    }
+
+    /// 대화를 통째로 저장. 그림이 분석함에 있어야 함
+    func setChat(_ messages: [GalleryChatMessage], for post: GalleryPost) {
+        guard let index = entries.firstIndex(where: { $0.id == post.id }) else { return }
+        entries[index].chat = messages.isEmpty ? nil : messages
+        writeIndex()
+    }
 
     // MARK: 저장
 

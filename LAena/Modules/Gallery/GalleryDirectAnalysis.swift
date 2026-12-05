@@ -26,57 +26,88 @@ enum GalleryDirectAnalysis {
         }
 
         var pickerTitle: String {
-            self == .neon || self == .carbon ? "\(title) · 유료" : title
+            self == .neon || self == .carbon ? "\(title) · 유료 요금제 전용" : title
         }
     }
 
-    enum Persona: String, CaseIterable, Sendable {
-        case neutral, curator, artTeacher, custom
+    /// 말투와 역할. 기본 셋은 고칠 수 없고, 직접 만든 것은 여러 개 저장해 두고 돌려 씁니다.
+    struct Persona: Codable, Hashable, Identifiable, Sendable {
+        var id: String
+        var name: String
+        var instruction: String
 
-        var title: String {
-            switch self {
-            case .neutral: "기본 설명"
-            case .curator: "전시 큐레이터"
-            case .artTeacher: "미술 선생님"
-            case .custom: "직접 입력"
-            }
-        }
+        static let neutral = Persona(id: "neutral", name: "기본 설명", instruction: "")
+        static let curator = Persona(id: "curator", name: "전시 큐레이터",
+                                     instruction: "전시 큐레이터처럼 작품의 분위기와 시선이 머무는 부분을 감상하는 말투로 설명해 주세요.")
+        static let artTeacher = Persona(id: "artTeacher", name: "미술 선생님",
+                                        instruction: "미술 선생님처럼 구도, 색 대비, 표현 기법을 쉬운 표현으로 짚어 주세요.")
+        static let builtIns = [neutral, curator, artTeacher]
 
-        var instruction: String {
-            switch self {
-            case .neutral, .custom: ""
-            case .curator: "전시 큐레이터처럼 작품의 분위기와 시선이 머무는 부분을 감상하는 말투로 설명해 주세요."
-            case .artTeacher: "미술 선생님처럼 구도, 색 대비, 표현 기법을 쉬운 표현으로 짚어 주세요."
-            }
+        var isBuiltIn: Bool { Self.builtIns.contains { $0.id == id } }
+
+        /// 새로 만드는 빈 페르소나
+        static func new(name: String = "", instruction: String = "") -> Persona {
+            Persona(id: UUID().uuidString, name: name, instruction: instruction)
         }
     }
 
     struct Options: Equatable, Sendable {
         var model: Model
         var persona: Persona
-        var customPersona: String
 
         var personaInstruction: String {
-            persona == .custom ? customPersona.trimmingCharacters(in: .whitespacesAndNewlines) : persona.instruction
+            persona.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 
+    /// 처음 분석할 때의 질문. 대화를 이어 갈 때도 첫 차례로 그림과 함께 다시 보냄
+    static let analysisPrompt = "그림에 보이는 대상, 구도, 색감과 분위기를 설명해 주세요."
+
+    /// 대화의 한 차례 (그림과 첫 질문 뒤에 이어 붙음)
+    struct Turn: Sendable {
+        enum Role: String, Sendable { case user, model }
+        var role: Role
+        var text: String
+        /// Gemini가 답에 붙여 준 생각 서명. 다음 요청에 그대로 돌려줌
+        var signature: String?
+    }
+
+    struct Reply: Sendable {
+        var text: String
+        var signature: String?
+    }
+
     static func analyze(_ post: GalleryPost, localImage: URL?, key: String, options: Options) async throws -> String {
-        let image: Data
-        if let localImage, FileManager.default.fileExists(atPath: localImage.path) {
-            image = try jpeg(at: localImage)
-        } else {
-            let (file, response) = try await BooruClient.session.download(from: post.sampleURL)
-            defer { try? FileManager.default.removeItem(at: file) }
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                throw Failure.image
-            }
-            image = try jpeg(at: file)
-        }
+        let image = try await imageData(post, localImage: localImage)
         try Task.checkCancellation()
         let request = try makeRequest(image: image, key: key, options: options)
         let (data, response) = try await session.data(for: request)
         return try readResponse(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    /// 분석 뒤 이어지는 대화. `history`는 첫 분석 답부터 마지막 질문까지 (user·model이 번갈아, 마지막은 user)
+    static func chat(_ post: GalleryPost, localImage: URL?, history: [Turn], key: String,
+                     options: Options) async throws -> Reply {
+        guard !GalleryChatGuard.isBlocked(post) else { throw Failure.blocked }
+        guard history.last?.role == .user else { throw Failure.empty }
+        let image = try await imageData(post, localImage: localImage)
+        try Task.checkCancellation()
+        let request = try makeRequest(image: image, history: GalleryChatGuard.trimmed(history), key: key, options: options)
+        let (data, response) = try await session.data(for: request)
+        return try readReply(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    /// 분석함에 있으면 그 파일, 없으면 사이트의 큰 미리보기
+    private static func imageData(_ post: GalleryPost, localImage: URL?) async throws -> Data {
+        if let localImage, FileManager.default.fileExists(atPath: localImage.path) {
+            return try jpeg(at: localImage)
+        }
+        let (file, response) = try await BooruClient.session.download(from: post.sampleURL)
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw Failure.image
+        }
+        return try jpeg(at: file)
     }
 
     /// 미리보기에서 방향을 보정한 JPEG를 만들어 크기를 제한하고 원본 메타데이터를 제외합니다.
@@ -96,30 +127,50 @@ enum GalleryDirectAnalysis {
         return data as Data
     }
 
-    static func makeRequest(image: Data, key: String, options: Options) throws -> URLRequest {
-        let endpoint = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(options.model.rawValue):generateContent")!
-        let parts: [[String: Any]] = [
-            ["inlineData": ["mimeType": "image/jpeg", "data": image.base64EncodedString()]],
-            ["text": "그림에 보이는 대상, 구도, 색감과 분위기를 설명해 주세요."],
-        ]
+    /// Gemini 주소. 테스트에서만 바꿈
+    nonisolated(unsafe) static var baseURL = URL(string: "https://generativelanguage.googleapis.com")!
+
+    static func makeRequest(image: Data, history: [Turn] = [], key: String, options: Options) throws -> URLRequest {
+        let endpoint = baseURL.appending(path: "v1beta/models/\(options.model.rawValue):generateContent")
+        // 첫 차례: 그림과 분석 요청. 대화를 이어 갈 때도 매번 맨 앞에 다시 보냄 (Gemini는 지난 요청을 기억하지 않음)
+        var contents: [[String: Any]] = [[
+            "role": "user",
+            "parts": [
+                ["inlineData": ["mimeType": "image/jpeg", "data": image.base64EncodedString()]],
+                ["text": analysisPrompt],
+            ],
+        ]]
+        for turn in history {
+            var part: [String: Any] = ["text": turn.text]
+            if let signature = turn.signature { part["thoughtSignature"] = signature }
+            contents.append(["role": turn.role.rawValue, "parts": [part]])
+        }
         let guide = #"""
             자연스러운 한국어로 설명하고 확실하지 않은 내용은 추측하지 마세요.
             핵심은 **굵게**, 목록과 제목은 Markdown으로 작성하세요.
             수식이 필요한 경우 문장 안은 \(...\), 독립된 수식은 \[...\] LaTeX로 표기하세요.
             """#
-        let instruction = [guide, options.personaInstruction].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let conversation = history.isEmpty ? "" : """
+            지금은 이 그림을 두고 사용자와 이어서 대화하는 중입니다. 앞선 대화를 기억하고 그 흐름에 맞게 답하세요.
+            그림 전체를 처음부터 다시 설명하지 말고, 마지막 질문에 답하세요. 그림에서 확인할 수 없는 것은 모른다고 말하세요.
+            """
+        let instruction = [guide, conversation, options.personaInstruction].filter { !$0.isEmpty }.joined(separator: "\n\n")
         var request = URLRequest(url: endpoint, timeoutInterval: 90)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "systemInstruction": ["parts": [["text": instruction]]],
-            "contents": [["parts": parts]],
+            "contents": contents,
         ])
         return request
     }
 
     static func readResponse(_ data: Data, status: Int) throws -> String {
+        try readReply(data, status: status).text
+    }
+
+    static func readReply(_ data: Data, status: Int) throws -> Reply {
         let response = try? JSONDecoder().decode(Response.self, from: data)
         switch status {
         case 200: break
@@ -136,10 +187,10 @@ enum GalleryDirectAnalysis {
             .contains(candidate?.finishReason ?? "") {
             throw Failure.refused
         }
-        let text = candidate?.content?.parts?.compactMap { $0.thought == true ? nil : $0.text }
-            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let text, !text.isEmpty else { throw Failure.empty }
-        return text
+        let answer = candidate?.content?.parts?.filter { $0.thought != true } ?? []
+        let text = answer.compactMap(\.text).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw Failure.empty }
+        return Reply(text: text, signature: answer.compactMap(\.thoughtSignature).last)
     }
 
     private struct Response: Decodable {
@@ -148,6 +199,7 @@ enum GalleryDirectAnalysis {
                 struct Part: Decodable {
                     var text: String?
                     var thought: Bool?
+                    var thoughtSignature: String?
                 }
                 var parts: [Part]?
             }
@@ -172,7 +224,7 @@ enum GalleryDirectAnalysis {
     }
 
     enum Failure: LocalizedError {
-        case noKey, invalidKey, unavailableModel, image, quota, refused, empty
+        case noKey, invalidKey, unavailableModel, image, quota, refused, empty, blocked
         case server(Int)
 
         var errorDescription: String? {
@@ -184,6 +236,7 @@ enum GalleryDirectAnalysis {
             case .quota: "Gemini API 요청 한도에 도달했습니다. 잠시 뒤 다시 시도하거나 API 할당량을 확인하세요."
             case .refused: "Gemini가 이 이미지에 대한 분석을 반환하지 않았습니다."
             case .empty: "Gemini 응답에 설명이 없습니다."
+            case .blocked: "미성년 묘사 태그가 있는 그림이라 대화를 열 수 없습니다."
             case .server(let status): "Gemini API 요청에 실패했습니다. (\(status))"
             }
         }

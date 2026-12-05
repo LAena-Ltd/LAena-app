@@ -225,6 +225,7 @@ struct GalleryRootView: View {
                                 imageURL: archive.fileURL(for: post).map(GalleryImageCache.thumbnailURL) ?? post.previewURL,
                                 liked: taste.isFavorite(post),
                                 analyzed: archive.contains(post),
+                                chatted: !archive.chat(for: post).isEmpty,
                                 queued: queue.isQueued(post),
                                 blurred: blurSensitive && post.rating != .safe)
                 }
@@ -355,6 +356,8 @@ private struct GalleryCell: View {
     let imageURL: URL
     let liked: Bool
     let analyzed: Bool
+    /// 이 그림을 두고 나눈 대화가 있음
+    let chatted: Bool
     let queued: Bool
     let blurred: Bool
 
@@ -376,7 +379,7 @@ private struct GalleryCell: View {
                             .background(.black.opacity(0.55), in: Circle())
                     }
                     if analyzed {
-                        Image(systemName: "text.viewfinder")
+                        Image(systemName: chatted ? "bubble.left.and.bubble.right.fill" : "text.viewfinder")
                             .font(.footnote)
                             .foregroundStyle(.white)
                             .padding(6)
