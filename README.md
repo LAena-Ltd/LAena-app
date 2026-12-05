@@ -23,10 +23,21 @@
 **LAena (iPad · iPhone, iOS 18+)**
 - **홈**: 같은 네트워크의 기기를 이름별로 묶어서 보여줍니다. 기기 카드에서 `원격 화면` / `사진`을 누르면 그 모듈로 넘어가 바로 연결합니다.
 - **PadDesk / Tiger 탭**: 원래 앱 화면 그대로. iPad에서는 위쪽 탭 막대를 사이드바로 펼칠 수 있습니다.
+- **Gallery 탭**: yande.re · Konachan(konachan.net) · Danbooru 그림을 추천·인기·최신·좋아요로 봅니다.
+  ♥하면 태그·작가 점수가 오르고(별로예요는 내림), 추천은 점수 높은 태그로 검색해 태그 점수 합으로 순위를 매깁니다 (이 iPad에만 저장).
+  등급 고르기(안전만·수위 조금·전부), 미성년 태그 그림은 아예 안 보입니다. 그림을 열면 Mac에 `AI 코멘트`를 부탁할 수 있습니다
+  (Mac은 Tiger로 찾은 기기에 52791 포트로 붙음. 밖에서는 갤러리 설정에 Tailscale 주소).
+  한국 통신망에서는 danbooru.donmai.us · konachan.com · gelbooru.com 접속이 막혀 있어 yande.re가 기본입니다.
 - **설정**: 테마(기본 다크), PadDesk 설정, Tiger 보관 설정.
 
 **LAena Host (Mac, macOS 15+)**
 - 메뉴 막대 아이콘 하나로 두 서비스를 같이 켭니다. 패널에 접속 비밀번호와 사진 공유 스위치가 있습니다.
+- **이미지 분석 (Caption)**: iPad가 이미지 URL을 보내면 로컬 조이캡션 모델(llama.cpp)로 영어 설명을 돌려줍니다 (`GET :52791/caption`).
+  모델은 요청이 올 때만 켜지고(약 7.5GB) 쉬면 1분 뒤 꺼집니다. 원격 화면이 연결되면 바로 끄고 쉽니다.
+  필요: `brew install llama.cpp`, 모델 파일은 `/Volumes/outssd/models/joycaption-beta-one/` (창의 Caption에서 변경).
+- **페르소나 코멘트**: `GET :52791/persona?url=…&rating=s|q|e&persona=<id>` — 영어 캡션을 Gemini(s 등급)·Grok(q·e 등급)이
+  페르소나 말투의 한국어 2~4문장으로 다듬습니다. 한쪽이 거부하면 다른 쪽에 한 번, 둘 다 거부하면 영어 캡션. 미성년 태그는 403.
+  API 키는 창의 Caption › 페르소나 · AI에서 입력 (키체인 저장). AI에는 이미지가 아니라 설명 글만 보냅니다.
 - 창: `개요`(두 서비스 상태·주소·권한·로그인 시 실행) · `PadDesk` · `Tiger`.
 - 예전 PadDesk Host / Tiger connect Host가 같이 켜져 있으면 개요에서 알려줍니다. 둘 다 끄고 LAena Host만 쓰면 됩니다.
 
@@ -72,11 +83,13 @@ LAena/                 iPad·iPhone 앱
   Design/              색·카드·아이콘 등 공통 디자인
   Modules/PadDesk/     원격 화면 클라이언트
   Modules/Tiger/       사진 브라우저
+  Modules/Gallery/     일러스트 갤러리: booru API(BooruClient), 취향·추천(GalleryTaste·GalleryStore), Mac 코멘트
 LAenaHost/             Mac 앱
   App/                 진입점, 창(개요), 메뉴 막대 패널
   Modules/PadDesk/     화면 캡처·인코딩·입력 주입·가상 디스플레이
   Modules/Tiger/       사진 HTTP 서버·썸네일
-Shared/                양쪽 앱이 같이 쓰는 통신 규약 (PadDesk, Tiger)
+  Modules/Caption/     이미지 분석: 모델 켜고 끄기(CaptionEngine), HTTP, 결과 저장(SQLite)
+Shared/                양쪽 앱이 같이 쓰는 통신 규약 (PadDesk, Tiger, Caption)
 Config/                Info.plist, Mac 브리징 헤더(가상 디스플레이 비공개 API)
 Windows/               PadDesk Windows 호스트 (Rust, 별도 빌드 — Windows/README.md)
 Branding/              로고 원본과 배경을 지운 로고 PNG
@@ -96,4 +109,5 @@ Tools/                 아이콘 생성기, 빌드 확인, Mac 호스트 설치 
 ## 한계
 
 - 외부 서버 없음. 밖에서는 Tailscale (PadDesk만).
+- AI 모델 파일(.gguf 등)은 저장소에 넣지 않습니다 (`.gitignore`). 외장 SSD의 `/Volumes/outssd/models/`에 둡니다.
 - PadDesk의 가상 디스플레이는 macOS 비공개 API(CGVirtualDisplay)를 쓰므로 App Store 배포용이 아닙니다.

@@ -29,6 +29,10 @@ struct LAenaRootView: View {
             }
             .badge(discordAlt.totalMentions)
 
+            Tab(LAenaModule.gallery.name, systemImage: LAenaModule.gallery.symbol, value: LAenaTab.gallery) {
+                GalleryRootView()
+            }
+
             Tab("설정", systemImage: "gearshape", value: LAenaTab.settings) {
                 LAenaSettingsView()
             }

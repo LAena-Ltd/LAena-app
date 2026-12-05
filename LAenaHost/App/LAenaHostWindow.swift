@@ -7,10 +7,11 @@ enum HostSection: Hashable {
     case module(HostModule)
 }
 
-/// LAena Host 창: 왼쪽 목록(개요 · PadDesk · Tiger) + 오른쪽 상세
+/// LAena Host 창: 왼쪽 목록(개요 · PadDesk · Tiger · Caption) + 오른쪽 상세
 struct LAenaHostWindow: View {
     @ObservedObject var server: HostServer
     @Environment(TigerHostController.self) private var photos
+    @Environment(CaptionHostController.self) private var captions
     @State private var selection: HostSection? = .overview
 
     var body: some View {
@@ -22,6 +23,7 @@ struct LAenaHostWindow: View {
                 Section("서비스") {
                     sidebarRow(.padDesk, color: server.summaryColor)
                     sidebarRow(.tiger, color: photos.summaryColor)
+                    sidebarRow(.caption, color: captions.summaryColor)
                 }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
@@ -37,6 +39,8 @@ struct LAenaHostWindow: View {
                 }
             case .module(.tiger):
                 TigerHostPane()
+            case .module(.caption):
+                CaptionHostPane()
             }
         }
         .navigationTitle("LAena Host")
@@ -64,6 +68,7 @@ private struct HostOverview: View {
     @ObservedObject var server: HostServer
     @Binding var selection: HostSection?
     @Environment(TigerHostController.self) private var photos
+    @Environment(CaptionHostController.self) private var captions
 
     @State private var loginItem = LoginItem.isEnabled
     @State private var localAddresses: [String] = []
@@ -123,6 +128,14 @@ private struct HostOverview: View {
                         get: { photos.isEnabled },
                         set: { photos.setEnabled($0) }))
                         .tint(HostModule.tiger.color)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+                serviceRow(.caption, status: captions.summaryText, color: captions.summaryColor) {
+                    Toggle("이미지 분석", isOn: Binding(
+                        get: { captions.isEnabled },
+                        set: { captions.setEnabled($0) }))
+                        .tint(HostModule.caption.color)
                         .toggleStyle(.switch)
                         .labelsHidden()
                 }

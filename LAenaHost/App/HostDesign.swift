@@ -5,6 +5,7 @@ import AppKit
 enum HostModule: String, CaseIterable, Identifiable {
     case padDesk
     case tiger
+    case caption
 
     var id: String { rawValue }
 
@@ -12,6 +13,7 @@ enum HostModule: String, CaseIterable, Identifiable {
         switch self {
         case .padDesk: "PadDesk"
         case .tiger: "Tiger"
+        case .caption: "Caption"
         }
     }
 
@@ -19,6 +21,7 @@ enum HostModule: String, CaseIterable, Identifiable {
         switch self {
         case .padDesk: "원격 화면"
         case .tiger: "사진 공유"
+        case .caption: "이미지 분석"
         }
     }
 
@@ -26,14 +29,16 @@ enum HostModule: String, CaseIterable, Identifiable {
         switch self {
         case .padDesk: "macbook.and.ipad"
         case .tiger: "photo.stack"
+        case .caption: "text.viewfinder"
         }
     }
 
-    /// 원래 앱 아이콘 (Assets) — iPad의 LAena와 같은 아이콘
-    var iconAsset: String {
+    /// 원래 앱 아이콘 (Assets) — iPad의 LAena와 같은 아이콘. 없으면 심볼로 그림
+    var iconAsset: String? {
         switch self {
         case .padDesk: "PadDeskIcon"
         case .tiger: "TigerIcon"
+        case .caption: nil
         }
     }
 
@@ -42,6 +47,7 @@ enum HostModule: String, CaseIterable, Identifiable {
         switch self {
         case .padDesk: Color(red: 0.083, green: 0.588, blue: 0.855)   // #1595D9
         case .tiger: Color(red: 0.998, green: 0.568, blue: 0.131)     // #FE9021
+        case .caption: Color(red: 0.482, green: 0.361, blue: 0.941)   // #7B5CF0
         }
     }
 }
@@ -53,10 +59,22 @@ struct HostModuleBadge: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
-        Image(module.iconAsset)
-            .resizable()
-            .interpolation(.high)
-            .scaledToFill()
+        Group {
+            if let asset = module.iconAsset {
+                Image(asset)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+            } else {
+                // 원래 아이콘이 없는 서비스: 고유 색 바탕 + 흰 심볼
+                ZStack {
+                    module.color
+                    Image(systemName: module.symbol)
+                        .font(.system(size: size * 0.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
             .frame(width: size, height: size)
             .clipShape(shape)
             .overlay { shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5) }

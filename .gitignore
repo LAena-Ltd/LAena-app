@@ -11,3 +11,14 @@ build/
 # Windows host (Rust) 빌드 결과물
 Windows/target/
 *.exe
+
+# AI 모델 파일 (외장 SSD의 /Volumes/outssd/models에 둠. 저장소에 올리지 않음)
+models/
+*.gguf
+*.safetensors
+*.bin
+*.onnx
+*.mlpackage/
+*.mlmodel
+*.pt
+*.pth

@@ -29,6 +29,18 @@ enum NetworkInfo {
         }
     }
 
+    /// Tailscale 주소(100.64.0.0/10)에서 온 연결인지
+    static func isTailscale(_ endpoint: NWEndpoint) -> Bool {
+        guard case let .hostPort(host, _) = endpoint else { return false }
+        let bytes: [UInt8]
+        switch host {
+        case .ipv4(let address): bytes = [UInt8](address.rawValue)
+        case .ipv6(let address): bytes = address.asIPv4.map { [UInt8]($0.rawValue) } ?? []
+        default: return false
+        }
+        return bytes.count == 4 && bytes[0] == 100 && (64...127).contains(bytes[1])
+    }
+
     private static func isPrivate(ipv4 b: [UInt8]) -> Bool {
         guard b.count == 4 else { return false }
         return b[0] == 10

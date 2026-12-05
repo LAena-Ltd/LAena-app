@@ -6,6 +6,7 @@ enum LAenaTab: String, Hashable, CaseIterable {
     case padDesk
     case tiger
     case discordAlt
+    case gallery
     case settings
 }
 
@@ -27,8 +28,8 @@ struct LAenaModule: Identifiable, Hashable {
     let summary: String
     /// SF Symbol (탭·버튼)
     let symbol: String
-    /// 원래 앱 아이콘 (Assets)
-    let iconAsset: String
+    /// 원래 앱 아이콘 (Assets). 없으면 고유 색 바탕에 SF Symbol
+    let iconAsset: String?
     /// 앱 고유 색 (원래 아이콘에서 뽑은 색). 버튼 등 그 앱으로 가는 곳에 씀
     let color: Color
     /// 주변 기기(Mac·PC)가 있어야 쓰는 앱인지
@@ -67,5 +68,16 @@ struct LAenaModule: Identifiable, Hashable {
         color: Color(red: 0.345, green: 0.396, blue: 0.949),   // #5865F2
         needsDevice: false)
 
-    static let all: [LAenaModule] = [.padDesk, .tiger, .discordAlt]
+    static let gallery = LAenaModule(
+        tab: .gallery,
+        name: "Gallery",
+        title: "일러스트 갤러리",
+        shortTitle: "갤러리",
+        summary: "yande.re·Konachan·Danbooru 그림을 내 취향대로 추천받고, Mac에 그림 설명을 부탁합니다.",
+        symbol: "photo.on.rectangle.angled",
+        iconAsset: nil,
+        color: Color(red: 0.482, green: 0.361, blue: 0.941),   // #7B5CF0 (Host의 이미지 분석과 같은 색)
+        needsDevice: false)
+
+    static let all: [LAenaModule] = [.padDesk, .tiger, .discordAlt, .gallery]
 }

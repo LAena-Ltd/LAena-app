@@ -1,0 +1,304 @@
+import SwiftUI
+
+/// 갤러리: booru 사이트 그림을 취향대로 추천·인기·최신 순으로 보고, Mac에 설명을 부탁합니다.
+struct GalleryRootView: View {
+    @Environment(GalleryStore.self) private var store
+    @Environment(GalleryTaste.self) private var taste
+    @Environment(GalleryCaptionClient.self) private var caption
+    @Environment(TigerHostBrowser.self) private var tiger
+    @AppStorage("gallery.blurSensitive") private var blurSensitive = false
+
+    @State private var showSettings = false
+    @State private var suggestions: [(name: String, count: Int)] = []
+
+    private struct LoadKey: Hashable {
+        let feed: GalleryFeed
+        let source: GallerySource
+        let rating: GalleryRatingFilter
+        let period: GalleryPeriod
+        let query: Int
+    }
+
+    var body: some View {
+        @Bindable var store = store
+
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    controls
+                    notice
+                    grid
+                    footer
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 32)
+            }
+            .refreshable { await store.reload() }
+            .navigationTitle(LAenaModule.gallery.name)
+            .navigationDestination(for: GalleryPost.self) { post in
+                GalleryPostView(post: post)
+            }
+            .searchable(text: $store.searchText, prompt: "태그 검색 (예: hatsune_miku blue_sky)")
+            .searchSuggestions {
+                ForEach(suggestions, id: \.name) { item in
+                    Button {
+                        complete(item.name)
+                    } label: {
+                        HStack {
+                            Text(item.name)
+                            Spacer()
+                            Text(item.count.formatted()).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                }
+            }
+            .onSubmit(of: .search) { store.submitSearch() }
+            .onChange(of: store.searchText) { _, text in
+                if text.isEmpty, !store.activeTags.isEmpty { store.submitSearch() }
+            }
+            .task(id: "\(store.source.rawValue)|\(store.searchText)") {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                let last = store.searchText.split(separator: " ").last.map(String.init) ?? ""
+                suggestions = await BooruClient.suggestTags(store.source, prefix: last)
+            }
+            .toolbar { toolbar }
+            .sheet(isPresented: $showSettings) {
+                GallerySettingsView()
+            }
+        }
+        .task(id: LoadKey(feed: store.feed, source: store.source, rating: store.rating,
+                          period: store.period, query: store.queryVersion)) {
+            await store.reload()
+        }
+        .task {
+            tiger.start()
+            await caption.locate(using: tiger)
+        }
+        .onChange(of: tiger.hosts) {
+            if caption.baseURL == nil {
+                Task { await caption.locate(using: tiger) }
+            }
+        }
+    }
+
+    // MARK: 위쪽
+
+    @ViewBuilder
+    private var controls: some View {
+        @Bindable var store = store
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("목록", selection: $store.feed) {
+                ForEach(GalleryFeed.allCases) { feed in
+                    Label(feed.title, systemImage: feed.symbol).tag(feed)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 520)
+
+            HStack(spacing: 8) {
+                if store.feed == .popular && store.activeTags.isEmpty {
+                    Picker("기간", selection: $store.period) {
+                        ForEach(GalleryPeriod.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 260)
+                }
+                if !store.activeTags.isEmpty {
+                    ForEach(store.activeTags, id: \.self) { tag in
+                        Text(tag)
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(LAenaModule.gallery.color.opacity(0.18), in: Capsule())
+                    }
+                    Button("검색 지우기") {
+                        store.searchText = ""
+                        store.submitSearch()
+                    }
+                    .font(.subheadline)
+                }
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private var notice: some View {
+        if store.feed == .forYou && store.recommendationFallback && store.activeTags.isEmpty {
+            Label("아직 취향을 모릅니다. 마음에 드는 그림에 ♥를 누르면 그 태그로 추천을 만들어요. 지금은 이번 주 인기 그림이에요.",
+                  systemImage: "sparkles")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassBackground(in: RoundedRectangle(cornerRadius: LAenaTheme.tileCorner, style: .continuous))
+        }
+    }
+
+    // MARK: 그림 칸
+
+    private var visiblePosts: [GalleryPost] {
+        let list = store.feed == .favorites ? store.favoritePosts : store.posts
+        return list.filter { !taste.isHidden($0) }
+    }
+
+    private var grid: some View {
+        let posts = visiblePosts
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 6)], spacing: 6) {
+            ForEach(posts) { post in
+                NavigationLink(value: post) {
+                    GalleryCell(post: post, liked: taste.isFavorite(post),
+                                blurred: blurSensitive && post.rating != .safe)
+                }
+                .buttonStyle(.plain)
+                .contextMenu { menu(for: post) }
+                .onAppear {
+                    if post.id == posts.last?.id || post.id == posts.dropLast(8).last?.id {
+                        Task { await store.loadMore() }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func menu(for post: GalleryPost) -> some View {
+        Button {
+            taste.toggleFavorite(post)
+        } label: {
+            taste.isFavorite(post)
+                ? Label("좋아요 취소", systemImage: "heart.slash")
+                : Label("좋아요", systemImage: "heart")
+        }
+        Button(role: .destructive) {
+            taste.dislike(post)
+        } label: {
+            Label("별로예요 (숨기기)", systemImage: "hand.thumbsdown")
+        }
+        Link(destination: post.pageURL) {
+            Label("\(post.source.title)에서 보기", systemImage: "safari")
+        }
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        if let error = store.error {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                Button("다시 시도") { Task { await store.reload() } }
+                    .laenaGlassButton()
+            }
+            .padding(.top, 20)
+        } else if store.isLoading {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+        } else if visiblePosts.isEmpty {
+            ContentUnavailableView {
+                Label(store.feed == .favorites ? "좋아요한 그림이 없어요" : "그림이 없어요",
+                      systemImage: store.feed.symbol)
+            } description: {
+                Text(store.feed == .favorites
+                     ? "그림을 길게 누르거나 열어서 ♥를 누르면 여기에 모입니다."
+                     : "다른 태그나 사이트, 등급을 골라 보세요.")
+            }
+            .padding(.top, 40)
+        }
+    }
+
+    // MARK: 도구 막대
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        @Bindable var store = store
+        ToolbarItemGroup(placement: .primaryAction) {
+            Menu {
+                Picker("사이트", selection: $store.source) {
+                    ForEach(GallerySource.allCases) { source in
+                        Text(source.title).tag(source)
+                    }
+                }
+            } label: {
+                Label(store.source.title, systemImage: "globe")
+                    .labelStyle(.titleAndIcon)
+            }
+
+            Menu {
+                Picker("등급", selection: $store.rating) {
+                    ForEach(GalleryRatingFilter.allCases) { rating in
+                        Label(rating.title, systemImage: rating.symbol).tag(rating)
+                    }
+                }
+                Toggle("수위 있는 그림 흐리게", isOn: $blurSensitive)
+            } label: {
+                Label(store.rating.title, systemImage: store.rating.symbol)
+                    .labelStyle(.titleAndIcon)
+            }
+
+            Button {
+                showSettings = true
+            } label: {
+                Label("설정", systemImage: "slider.horizontal.3")
+            }
+        }
+    }
+
+    private func complete(_ tag: String) {
+        var words = store.searchText.split(separator: " ").map(String.init)
+        if !words.isEmpty { words.removeLast() }
+        words.append(tag)
+        store.searchText = words.joined(separator: " ")
+        store.submitSearch()
+        suggestions = []
+    }
+}
+
+// MARK: - 칸
+
+private struct GalleryCell: View {
+    let post: GalleryPost
+    let liked: Bool
+    let blurred: Bool
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(0.75, contentMode: .fit)
+            .overlay {
+                GalleryRemoteImage(url: post.previewURL)
+                    .blur(radius: blurred ? 22 : 0)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                if liked {
+                    Image(systemName: "heart.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.white)
+                        .padding(6)
+                        .background(.pink, in: Circle())
+                        .padding(6)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if post.rating != .safe {
+                    GalleryRatingBadge(rating: post.rating)
+                        .padding(6)
+                }
+            }
+            .contentShape(Rectangle())
+    }
+}
+
+struct GalleryRatingBadge: View {
+    let rating: ContentRating
+
+    var body: some View {
+        Text(rating == .explicit ? "19" : "Q")
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(rating == .explicit ? Color.red : Color.orange, in: Capsule())
+    }
+}

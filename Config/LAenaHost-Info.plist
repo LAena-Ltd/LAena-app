@@ -2,11 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- 이 Mac이 알리는 서비스: PadDesk(원격 화면), Tiger(사진 공유) -->
+	<!-- 이 Mac이 알리는 서비스: PadDesk(원격 화면), Tiger(사진 공유), Caption(이미지 분석) -->
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_paddesk._tcp</string>
 		<string>_tigerconnect._tcp</string>
+		<string>_laenacaption._tcp</string>
 	</array>
 </dict>
 </plist>

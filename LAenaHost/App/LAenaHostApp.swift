@@ -11,6 +11,7 @@ struct LAenaHostApp: App {
         Window("LAena Host", id: "main") {
             LAenaHostWindow(server: appDelegate.server)
                 .environment(appDelegate.photos)
+                .environment(appDelegate.captions)
                 .frame(minWidth: 720, minHeight: 560)
         }
         .defaultSize(width: 860, height: 660)
@@ -18,6 +19,7 @@ struct LAenaHostApp: App {
         MenuBarExtra {
             LAenaHostMenu(server: appDelegate.server)
                 .environment(appDelegate.photos)
+                .environment(appDelegate.captions)
         } label: {
             MenuBarIcon(server: appDelegate.server)
         }
@@ -41,6 +43,8 @@ final class LAenaHostAppDelegate: NSObject, NSApplicationDelegate {
     let server = HostServer()
     /// Tiger: 사진 폴더 공유
     let photos = TigerHostController()
+    /// Caption: 이미지 분석 (조이캡션 모델은 요청이 올 때만 켬)
+    let captions = CaptionHostController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 이미 실행 중인 LAena Host가 있을 때:
@@ -66,6 +70,8 @@ final class LAenaHostAppDelegate: NSObject, NSApplicationDelegate {
             }
             self.server.start()
             self.photos.startIfEnabled()
+            self.captions.watchRemote(self.server)
+            self.captions.startIfEnabled()
         }
 
         // 첫 실행 때만 권한 요청 창을 자동으로 띄움 (이후엔 창에서 상태 확인)
@@ -85,5 +91,6 @@ final class LAenaHostAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         server.shutdown()
         photos.stop()
+        captions.shutdown()
     }
 }

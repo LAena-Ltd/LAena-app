@@ -7,6 +7,7 @@
 	<array>
 		<string>_paddesk._tcp</string>
 		<string>_tigerconnect._tcp</string>
+		<string>_laenacaption._tcp</string>
 	</array>
 	<!-- Tiger: 같은 네트워크의 Mac에 HTTP로 접속 -->
 	<key>NSAppTransportSecurity</key>

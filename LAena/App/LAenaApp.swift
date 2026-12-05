@@ -17,6 +17,17 @@ struct LAenaApp: App {
     // Discord Alt
     @State private var discordAlt = DiscordAltClient()
 
+    // Gallery
+    @State private var galleryTaste: GalleryTaste
+    @State private var galleryStore: GalleryStore
+    @State private var galleryCaption = GalleryCaptionClient()
+
+    init() {
+        let taste = GalleryTaste()
+        _galleryTaste = State(initialValue: taste)
+        _galleryStore = State(initialValue: GalleryStore(taste: taste))
+    }
+
     var body: some Scene {
         WindowGroup {
             LAenaRootView()
@@ -26,6 +37,9 @@ struct LAenaApp: App {
                 .environment(tigerSavedStore)
                 .environment(tigerSaver)
                 .environment(discordAlt)
+                .environment(galleryTaste)
+                .environment(galleryStore)
+                .environment(galleryCaption)
                 .preferredColorScheme(appearance.colorScheme)
         }
     }

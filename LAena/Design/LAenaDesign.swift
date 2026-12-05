@@ -136,10 +136,21 @@ struct ModuleIcon: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
-        Image(module.iconAsset)
-            .resizable()
-            .interpolation(.high)
-            .scaledToFill()
+        Group {
+            if let asset = module.iconAsset {
+                Image(asset)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    module.color
+                    Image(systemName: module.symbol)
+                        .font(.system(size: size * 0.46, weight: .medium))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
             .frame(width: size, height: size)
             .clipShape(shape)
             .overlay { shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5) }

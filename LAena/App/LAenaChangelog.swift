@@ -21,6 +21,12 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.4", date: "2026년 12월 5일", changes: [
+            .init(kind: .new, module: .gallery, text: "일러스트 갤러리를 추가했습니다. yande.re·Konachan·Danbooru 그림을 추천·인기·최신 순으로 봅니다."),
+            .init(kind: .new, module: .gallery, text: "♥를 누르면 그 그림의 태그·작가가 취향 점수에 쌓이고, 추천 탭이 점수 높은 태그로 그림을 찾아 순위를 매깁니다. '별로예요'는 숨기고 점수를 내립니다."),
+            .init(kind: .new, module: .gallery, text: "태그 검색과 자동 완성, 태그를 눌러 바로 검색, 등급(안전만·수위 조금·전부) 고르기, 수위 있는 그림 흐리게."),
+            .init(kind: .new, module: .gallery, text: "AI 코멘트: Mac의 LAena Host가 로컬 모델(조이캡션)로 그림을 설명하고, Gemini·Grok이 페르소나 말투의 한국어로 다듬습니다. 한 번 만든 코멘트는 바로 다시 보여 줍니다."),
+        ]),
         LAenaRelease(version: "1.3", date: "2026년 12월 5일", changes: [
             .init(kind: .new, module: .discordAlt, text: "답장: 메시지를 길게 눌러 답장하고, 답장한 원래 메시지를 위에 보여 줍니다. 누르면 그 메시지로 이동합니다."),
             .init(kind: .new, module: .discordAlt, text: "메시지를 길게 누르면 반응 달기·답장·복사·수정·삭제를 할 수 있습니다."),

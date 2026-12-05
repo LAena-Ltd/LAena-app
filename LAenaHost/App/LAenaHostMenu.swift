@@ -5,6 +5,7 @@ import AppKit
 struct LAenaHostMenu: View {
     @ObservedObject var server: HostServer
     @Environment(TigerHostController.self) private var photos
+    @Environment(CaptionHostController.self) private var captions
     @Environment(\.openWindow) private var openWindow
     @State private var copied = false
 
@@ -60,6 +61,25 @@ struct LAenaHostMenu: View {
                     get: { photos.isEnabled },
                     set: { photos.setEnabled($0) }))
                     .tint(HostModule.tiger.color)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
+            }
+
+            Divider()
+
+            // 이미지 분석
+            HStack(alignment: .center) {
+                moduleHeader(.caption, status: captions.summaryText, color: captions.summaryColor)
+                Spacer()
+                if captions.phase != .unloaded {
+                    Button("모델 끄기") { captions.unloadNow() }
+                        .controlSize(.small)
+                }
+                Toggle("이미지 분석", isOn: Binding(
+                    get: { captions.isEnabled },
+                    set: { captions.setEnabled($0) }))
+                    .tint(HostModule.caption.color)
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .labelsHidden()

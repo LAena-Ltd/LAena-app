@@ -37,12 +37,16 @@ final class HTTPServer: @unchecked Sendable {
     var handler: (@Sendable (HTTPRequest) -> HTTPResponse)?
     var onStateChange: (@Sendable (State) -> Void)?
     var onConnection: (@Sendable (String) -> Void)?
+    /// 같은 네트워크 말고 Tailscale(100.64.0.0/10)에서 온 연결도 받을지
+    var acceptsTailscale = false
 
     private var listener: NWListener?
+    private var serviceType = TigerProtocol.serviceType
     private let queue = DispatchQueue(label: "tigerconnect.http.listener")
 
-    func start(serviceName: String, preferredPort: UInt16) {
-        startListener(serviceName: serviceName, port: NWEndpoint.Port(rawValue: preferredPort) ?? .any, allowFallback: true)
+    func start(serviceName: String, serviceType: String = TigerProtocol.serviceType, preferredPort: UInt16) {
+        self.serviceType = serviceType
+        startListener(serviceName: serviceName, port: NWEndpoint.Port(rawValue: preferredPort) ?? .any, allowFallback: true, advertise: true)
     }
 
     func stop() {
@@ -50,7 +54,7 @@ final class HTTPServer: @unchecked Sendable {
         listener = nil
     }
 
-    private func startListener(serviceName: String, port: NWEndpoint.Port, allowFallback: Bool) {
+    private func startListener(serviceName: String, port: NWEndpoint.Port, allowFallback: Bool, advertise: Bool) {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         params.includePeerToPeer = false
@@ -60,14 +64,16 @@ final class HTTPServer: @unchecked Sendable {
             listener = try NWListener(using: params, on: port)
         } catch {
             if allowFallback {
-                startListener(serviceName: serviceName, port: .any, allowFallback: false)
+                startListener(serviceName: serviceName, port: .any, allowFallback: false, advertise: advertise)
             } else {
                 onStateChange?(.failed(error.localizedDescription))
             }
             return
         }
 
-        listener.service = NWListener.Service(name: serviceName, type: TigerProtocol.serviceType)
+        if advertise {
+            listener.service = NWListener.Service(name: serviceName, type: serviceType)
+        }
         listener.stateUpdateHandler = { [weak self, weak listener] state in
             guard let self else { return }
             switch state {
@@ -75,14 +81,23 @@ final class HTTPServer: @unchecked Sendable {
                 self.onStateChange?(.ready(port: listener?.port?.rawValue ?? 0))
             case .failed(let error):
                 listener?.cancel()
-                if allowFallback, port != .any {
+                if advertise, case .dns = error {
+                    // Bonjour 광고를 macOS가 막으면(NoAuth 등) 광고 없이 같은 포트로 다시 열기 (주소:포트로는 접속 가능)
+                    NSLog("LAena Host: \(self.serviceType) Bonjour 광고 실패 (\(error)) — 광고 없이 엽니다")
+                    // 방금 닫은 리스너가 포트를 놓을 때까지 잠깐 기다림
+                    self.queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                        self?.startListener(serviceName: serviceName, port: port, allowFallback: allowFallback, advertise: false)
+                    }
+                } else if allowFallback, port != .any {
                     // 기본 포트를 다른 프로그램이 쓰고 있으면 아무 포트로 다시 시도
-                    self.startListener(serviceName: serviceName, port: .any, allowFallback: false)
+                    self.startListener(serviceName: serviceName, port: .any, allowFallback: false, advertise: advertise)
                 } else {
+                    // 뒤따르는 cancelled가 '꺼짐'으로 덮어쓰지 않게 먼저 놓음
+                    if self.listener === listener { self.listener = nil }
                     self.onStateChange?(.failed(error.localizedDescription))
                 }
             case .cancelled:
-                if self.listener === listener { self.onStateChange?(.stopped) }
+                if let listener, self.listener === listener { self.onStateChange?(.stopped) }
             default:
                 break
             }
@@ -95,7 +110,8 @@ final class HTTPServer: @unchecked Sendable {
     }
 
     private func accept(_ connection: NWConnection) {
-        guard NetworkInfo.isLocalNetwork(connection.endpoint) else {
+        guard NetworkInfo.isLocalNetwork(connection.endpoint)
+                || (acceptsTailscale && NetworkInfo.isTailscale(connection.endpoint)) else {
             connection.cancel()
             return
         }
@@ -216,6 +232,9 @@ private final class HTTPSession: @unchecked Sendable {
         case 403: "Forbidden"
         case 404: "Not Found"
         case 405: "Method Not Allowed"
+        case 500: "Internal Server Error"
+        case 502: "Bad Gateway"
+        case 503: "Service Unavailable"
         default: "Error"
         }
     }
