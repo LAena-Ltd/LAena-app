@@ -1,0 +1,198 @@
+import Foundation
+import Observation
+import Translation
+
+/// 분석 대기열: 그림 여러 장을 맡겨 두고 다른 그림을 보는 동안 Mac이 하나씩 분석합니다.
+/// 끝난 결과는 그림과 함께 분석함(이 iPad)에 저장됩니다. Mac 모델은 한 번에 하나만 돌므로 차례대로 처리합니다.
+@MainActor
+@Observable
+final class GalleryQueue {
+    struct Job: Identifiable {
+        enum Kind: Equatable {
+            /// 페르소나 코멘트 (페르소나 id)
+            case persona(String)
+            /// 번역만
+            case translate
+        }
+
+        enum State: Equatable {
+            case waiting
+            case working
+            /// Mac이 쉬는 중 (원격 화면 연결 중·메모리 부족) → 이때 다시 시도
+            case resting(until: Date)
+            case done
+            case failed(String)
+        }
+
+        let id = UUID()
+        let post: GalleryPost
+        let kind: Kind
+        var state: State = .waiting
+
+        /// 분석함에 보관할 때의 열쇠 (페르소나 id 또는 번역)
+        var archiveKey: String {
+            switch kind {
+            case .persona(let id): id
+            case .translate: GalleryCaptionClient.translateID
+            }
+        }
+
+        var isActive: Bool {
+            switch state {
+            case .waiting, .working, .resting: true
+            case .done, .failed: false
+            }
+        }
+    }
+
+    private(set) var jobs: [Job] = []
+    private var runner: Task<Void, Never>?
+
+    private let caption: GalleryCaptionClient
+    private let archive: GalleryArchive
+
+    init(caption: GalleryCaptionClient, archive: GalleryArchive) {
+        self.caption = caption
+        self.archive = archive
+    }
+
+    // MARK: 읽기
+
+    /// 아직 안 끝난 일 수
+    var activeCount: Int { jobs.filter(\.isActive).count }
+
+    func isQueued(_ post: GalleryPost) -> Bool {
+        jobs.contains { $0.post.id == post.id && $0.isActive }
+    }
+
+    func activeJob(for post: GalleryPost) -> Job? {
+        jobs.first { $0.post.id == post.id && $0.isActive }
+    }
+
+    // MARK: 맡기기
+
+    /// 지금 고른 종류(페르소나·번역만)로 대기열에 넣음. 이미 들어 있거나 분석함에 있으면 넣지 않음
+    @discardableResult
+    func add(_ post: GalleryPost) -> Bool {
+        let kind: Job.Kind = caption.kind == .translate ? .translate : .persona(caption.personaID)
+        let job = Job(post: post, kind: kind)
+        guard !jobs.contains(where: { $0.post.id == post.id && $0.kind == kind && $0.isActive }),
+              archive.comment(for: post, persona: job.archiveKey) == nil else { return false }
+        jobs.append(job)
+        startIfNeeded()
+        return true
+    }
+
+    func remove(_ id: Job.ID) {
+        // 지금 처리 중인 일은 Mac에서 이미 돌고 있어서 목록에서만 뺌
+        jobs.removeAll { $0.id == id }
+    }
+
+    func retry(_ id: Job.ID) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        jobs[index].state = .waiting
+        startIfNeeded()
+    }
+
+    func clearFinished() {
+        jobs.removeAll { !$0.isActive }
+    }
+
+    // MARK: 처리
+
+    private func startIfNeeded() {
+        guard runner == nil else { return }
+        runner = Task { [weak self] in
+            await self?.run()
+            self?.runner = nil
+        }
+    }
+
+    private func run() async {
+        while let index = jobs.firstIndex(where: { $0.state == .waiting }) {
+            jobs[index].state = .working
+            let job = jobs[index]
+            do {
+                let result = try await perform(job)
+                await archive.save(job.post, comment: result)
+                if archive.comment(for: job.post, persona: job.archiveKey) != nil {
+                    set(job.id, .done)
+                } else {
+                    set(job.id, .failed(archive.lastError ?? "분석함에 저장하지 못했습니다."))
+                }
+            } catch CaptionClientError.resting(let seconds) {
+                // Mac이 쉬는 중이면 기다렸다가 같은 일을 다시
+                set(job.id, .resting(until: Date().addingTimeInterval(Double(seconds))))
+                try? await Task.sleep(for: .seconds(seconds))
+                if case .resting = state(of: job.id) { set(job.id, .waiting) }
+            } catch {
+                if (error as? URLError)?.code == .cancelled {
+                    set(job.id, .failed("취소됨"))
+                } else {
+                    set(job.id, .failed(error.localizedDescription))
+                }
+            }
+        }
+    }
+
+    private func perform(_ job: Job) async throws -> PersonaResult {
+        switch job.kind {
+        case .persona(let persona):
+            guard let result = try await caption.comment(for: job.post, persona: persona) else {
+                throw QueueError.empty
+            }
+            return result
+        case .translate:
+            let started = Date()
+            guard let english = try await caption.caption(for: job.post, mode: .long) else {
+                throw QueueError.empty
+            }
+            return try await translate(english, post: job.post, started: started)
+        }
+    }
+
+    /// 화면 없이 번역 (iPadOS 26+, 번역 언어를 이미 받아 둔 경우)
+    private func translate(_ english: CaptionResult, post: GalleryPost, started: Date) async throws -> PersonaResult {
+        guard #available(iOS 26.0, *) else { throw QueueError.translationUnavailable }
+        let session = TranslationSession(installedSource: Locale.Language(identifier: "en"),
+                                         target: Locale.Language(identifier: "ko"))
+        let response: TranslationSession.Response
+        do {
+            response = try await session.translate(english.text)
+        } catch {
+            throw QueueError.translationUnavailable
+        }
+        return PersonaResult(
+            key: post.id,
+            persona: GalleryCaptionClient.translateID,
+            text: response.targetText,
+            caption: english.text,
+            provider: nil,
+            refused: false,
+            cached: english.cached,
+            seconds: Date().timeIntervalSince(started))
+    }
+
+    private func set(_ id: Job.ID, _ state: Job.State) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        jobs[index].state = state
+    }
+
+    private func state(of id: Job.ID) -> Job.State? {
+        jobs.first { $0.id == id }?.state
+    }
+}
+
+enum QueueError: LocalizedError {
+    case empty
+    case translationUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .empty:
+            return "Mac에서 결과를 받지 못했습니다."
+        case .translationUnavailable:
+            return "번역 언어가 아직 없습니다. 그림 화면에서 '번역만'을 한 번 써서 영어·한국어를 내려받은 뒤 다시 해 주세요."
+        }
+    }
+}

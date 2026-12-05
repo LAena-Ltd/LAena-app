@@ -21,6 +21,10 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.4.4", date: "2026년 12월 5일", changes: [
+            .init(kind: .new, module: .gallery, text: "분석 대기열: 그림을 길게 누르거나 그림 화면에서 '대기열에 넣고 다른 그림 보기'를 누르면, 다른 그림을 보는 동안 Mac이 차례로 분석해 분석함에 저장합니다."),
+            .init(kind: .new, module: .gallery, text: "위쪽 트레이 버튼에서 대기열 상태(기다림·분석 중·저장됨·실패)를 보고 빼거나 다시 시도할 수 있어요. Mac이 쉬는 중이면 기다렸다가 알아서 다시 합니다."),
+        ]),
         LAenaRelease(version: "1.4.3", date: "2026년 12월 5일", changes: [
             .init(kind: .new, module: .gallery, text: "번역만: AI 코멘트에서 '번역만'을 고르면 Mac이 만든 영어 설명을 이 iPad가 그대로 한국어로 번역합니다. 외부 AI를 거치지 않아 거절이나 순화가 없고 비용도 들지 않아요."),
             .init(kind: .new, module: .gallery, text: "번역도 분석함에 그림과 함께 저장됩니다. 처음 한 번은 번역 언어(영어·한국어)를 내려받을지 묻습니다."),

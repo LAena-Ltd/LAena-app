@@ -116,12 +116,12 @@ final class GalleryCaptionClient {
     // MARK: 요청
 
     /// 페르소나 코멘트. `onlySaved`면 Mac에 저장된 것만 확인하고 없으면 nil (모델을 켜지 않음)
-    func comment(for post: GalleryPost, onlySaved: Bool = false) async throws -> PersonaResult? {
+    func comment(for post: GalleryPost, persona: String? = nil, onlySaved: Bool = false) async throws -> PersonaResult? {
         guard let base = baseURL else { throw CaptionClientError.noHost }
         var url = base.appending(path: "persona")
         url.append(queryItems: common(post) + [
             URLQueryItem(name: "rating", value: post.rating.rawValue),
-            URLQueryItem(name: "persona", value: personaID),
+            URLQueryItem(name: "persona", value: persona ?? personaID),
         ] + (onlySaved ? [URLQueryItem(name: "cacheOnly", value: "1")] : []))
         do {
             return try await get(url)

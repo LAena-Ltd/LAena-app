@@ -10,6 +10,8 @@ struct GalleryRootView: View {
     @AppStorage("gallery.blurSensitive") private var blurSensitive = false
 
     @State private var showSettings = false
+    @State private var showQueue = false
+    @Environment(GalleryQueue.self) private var queue
     @State private var suggestions: [(name: String, count: Int)] = []
 
     private struct LoadKey: Hashable {
@@ -64,6 +66,9 @@ struct GalleryRootView: View {
                 suggestions = await BooruClient.suggestTags(store.source, prefix: last)
             }
             .toolbar { toolbar }
+            .sheet(isPresented: $showQueue) {
+                GalleryQueueView()
+            }
             .sheet(isPresented: $showSettings) {
                 GallerySettingsView()
             }
@@ -121,6 +126,23 @@ struct GalleryRootView: View {
                         store.rating.toggle(rating)
                     }
                 }
+
+                Divider().frame(height: 20)
+
+                Button {
+                    showQueue = true
+                } label: {
+                    Label(queue.activeCount > 0 ? "대기열 \(queue.activeCount)" : "대기열",
+                          systemImage: queue.activeCount > 0 ? "tray.full" : "tray")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .foregroundStyle(queue.activeCount > 0 ? .white : .primary)
+                        .background(queue.activeCount > 0 ? LAenaModule.gallery.color : Color(.secondarySystemFill),
+                                    in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("분석 대기열 \(queue.activeCount)개")
             }
             if store.source.safeOnly && !store.rating.allows(.safe) {
                 Text("Konachan(konachan.net)은 Safe 그림만 있어요. Safe를 켜거나 yande.re를 고르세요.")
@@ -188,6 +210,7 @@ struct GalleryRootView: View {
                                 imageURL: archive.fileURL(for: post).map(GalleryImageCache.thumbnailURL) ?? post.previewURL,
                                 liked: taste.isFavorite(post),
                                 analyzed: archive.contains(post),
+                                queued: queue.isQueued(post),
                                 blurred: blurSensitive && post.rating != .safe)
                 }
                 .buttonStyle(.plain)
@@ -203,6 +226,16 @@ struct GalleryRootView: View {
 
     @ViewBuilder
     private func menu(for post: GalleryPost) -> some View {
+        if queue.isQueued(post) {
+            Label("분석 대기열에 있음", systemImage: "tray.full")
+        } else {
+            Button {
+                queue.add(post)
+            } label: {
+                Label(caption.kind == .translate ? "분석 대기열에 넣기 (번역만)" : "분석 대기열에 넣기 (페르소나)",
+                      systemImage: "tray.and.arrow.down")
+            }
+        }
         Button {
             taste.toggleFavorite(post)
         } label: {
@@ -306,6 +339,7 @@ private struct GalleryCell: View {
     let imageURL: URL
     let liked: Bool
     let analyzed: Bool
+    let queued: Bool
     let blurred: Bool
 
     var body: some View {
@@ -318,6 +352,13 @@ private struct GalleryCell: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 4) {
+                    if queued {
+                        Image(systemName: "clock")
+                            .font(.footnote)
+                            .foregroundStyle(.white)
+                            .padding(6)
+                            .background(.black.opacity(0.55), in: Circle())
+                    }
                     if analyzed {
                         Image(systemName: "text.viewfinder")
                             .font(.footnote)

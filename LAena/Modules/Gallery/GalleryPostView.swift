@@ -190,6 +190,7 @@ private struct GalleryCommentSection: View {
     let post: GalleryPost
     @Environment(GalleryCaptionClient.self) private var caption
     @Environment(GalleryArchive.self) private var archive
+    @Environment(GalleryQueue.self) private var queue
     @Environment(TigerHostBrowser.self) private var tiger
 
     /// Mac에서 방금 받은 코멘트 (또는 번역)
@@ -377,7 +378,18 @@ private struct GalleryCommentSection: View {
 
     private func askView(mac: String) -> some View {
         Group {
-            if working {
+            if let job = queue.activeJob(for: post) {
+                // 대기열에서 처리 중: 끝나면 분석함에 저장되고 여기 바로 보임
+                HStack(spacing: 10) {
+                    if job.state == .working { ProgressView() } else { Image(systemName: "clock") }
+                    Text(job.state == .working ? "대기열에서 \(mac)이(가) 분석하는 중…" : "분석 대기열에서 기다리는 중")
+                    Spacer()
+                    Button("빼기") { queue.remove(job.id) }
+                        .buttonStyle(.borderless)
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            } else if working {
                 HStack(spacing: 10) {
                     ProgressView()
                     VStack(alignment: .leading, spacing: 2) {
@@ -408,6 +420,13 @@ private struct GalleryCommentSection: View {
                         }
                     }
                     .laenaGlassButton(prominent: true)
+                    .tint(LAenaModule.gallery.color)
+                    Button {
+                        queue.add(post)
+                    } label: {
+                        Label("대기열에 넣고 다른 그림 보기", systemImage: "tray.and.arrow.down")
+                    }
+                    .laenaGlassButton()
                     .tint(LAenaModule.gallery.color)
                     Text(explanation(mac: mac))
                         .font(.caption)
