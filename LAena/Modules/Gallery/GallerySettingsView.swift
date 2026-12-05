@@ -65,7 +65,7 @@ struct GallerySettingsView: View {
                 }
 
                 Section("보기") {
-                    Toggle("수위 있는 그림 흐리게", isOn: $blurSensitive)
+                    Toggle("Questionable·Explicit 그림 흐리게", isOn: $blurSensitive)
                 }
 
                 Section {

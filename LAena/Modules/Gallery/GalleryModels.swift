@@ -46,38 +46,62 @@ enum GallerySource: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// 어디까지 보여 줄지
-enum GalleryRatingFilter: String, CaseIterable, Identifiable, Sendable {
-    /// 안전 등급만
-    case safe
-    /// 수영복·속옷 정도까지
-    case questionable
-    /// 전부
-    case all
+/// 보여 줄 등급 (각각 켜고 끔). 적어도 하나는 켜져 있음
+struct GalleryRatingFilter: Hashable, Sendable {
+    private(set) var ratings: Set<ContentRating>
 
-    var id: String { rawValue }
+    static let safeOnly = GalleryRatingFilter(ratings: [.safe])
+    static let all = GalleryRatingFilter(ratings: Set(ContentRating.allCases))
 
+    init(ratings: Set<ContentRating>) {
+        self.ratings = ratings.isEmpty ? [.safe] : ratings
+    }
+
+    /// 저장 값: "s", "qe", "sqe" … (예전 값 safe·questionable·all도 읽음)
+    init(stored: String?) {
+        switch stored {
+        case "safe": self = .safeOnly
+        case "questionable": self.init(ratings: [.safe, .questionable])
+        case "all": self = .all
+        default:
+            let set = Set((stored ?? "").compactMap { ContentRating(rawValue: String($0)) })
+            self.init(ratings: set)
+        }
+    }
+
+    var stored: String {
+        ContentRating.allCases.filter(ratings.contains).map(\.rawValue).joined()
+    }
+
+    func allows(_ rating: ContentRating) -> Bool { ratings.contains(rating) }
+
+    var isAll: Bool { ratings.count == ContentRating.allCases.count }
+
+    /// 하나를 켜고 끔. 마지막 하나는 끌 수 없음
+    mutating func toggle(_ rating: ContentRating) {
+        if ratings.contains(rating) {
+            if ratings.count > 1 { ratings.remove(rating) }
+        } else {
+            ratings.insert(rating)
+        }
+    }
+}
+
+extension ContentRating {
+    /// yande.re 표기 그대로
     var title: String {
         switch self {
-        case .safe: "안전만"
-        case .questionable: "수위 조금"
-        case .all: "전부 (성인)"
+        case .safe: "Safe"
+        case .questionable: "Questionable"
+        case .explicit: "Explicit"
         }
     }
 
-    var symbol: String {
+    var shortTitle: String {
         switch self {
-        case .safe: "checkmark.shield"
-        case .questionable: "eye"
-        case .all: "eye.trianglebadge.exclamationmark"
-        }
-    }
-
-    func allows(_ rating: ContentRating) -> Bool {
-        switch self {
-        case .safe: rating == .safe
-        case .questionable: rating != .explicit
-        case .all: true
+        case .safe: "S"
+        case .questionable: "Q"
+        case .explicit: "E"
         }
     }
 }

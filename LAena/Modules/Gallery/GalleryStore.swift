@@ -9,7 +9,7 @@ final class GalleryStore {
         didSet { UserDefaults.standard.set(source.rawValue, forKey: Keys.source) }
     }
     var rating: GalleryRatingFilter {
-        didSet { UserDefaults.standard.set(rating.rawValue, forKey: Keys.rating) }
+        didSet { UserDefaults.standard.set(rating.stored, forKey: Keys.rating) }
     }
     var feed: GalleryFeed = .forYou
     var period: GalleryPeriod = .week
@@ -42,7 +42,7 @@ final class GalleryStore {
         self.taste = taste
         self.archive = archive
         source = GallerySource(rawValue: UserDefaults.standard.string(forKey: Keys.source) ?? "") ?? .yandere
-        rating = GalleryRatingFilter(rawValue: UserDefaults.standard.string(forKey: Keys.rating) ?? "") ?? .safe
+        rating = GalleryRatingFilter(stored: UserDefaults.standard.string(forKey: Keys.rating))
     }
 
     var searchTags: [String] {

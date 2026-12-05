@@ -87,15 +87,24 @@ enum BooruClient {
 
     // MARK: 내부
 
+    /// 고른 등급 조합을 검색 태그 하나로. 전부 고르면 태그 없음
     private static func ratingTag(_ source: GallerySource, _ rating: GalleryRatingFilter) -> String? {
-        if source.safeOnly { return nil }
-        switch (source.isMoebooru, rating) {
-        case (_, .all): return nil
-        case (true, .safe): return "rating:s"
-        case (true, .questionable): return "-rating:e"
-        case (false, .safe): return "rating:g"
-        case (false, .questionable): return "-rating:e"
+        if source.safeOnly || rating.isAll { return nil }
+        if source.isMoebooru {
+            // Moebooru는 하나만 → rating:x, 둘이면 빠진 하나를 -rating:x
+            if rating.ratings.count == 1, let only = rating.ratings.first { return "rating:\(only.rawValue)" }
+            let missing = ContentRating.allCases.first { !rating.ratings.contains($0) }!
+            return "-rating:\(missing.rawValue)"
         }
+        // Danbooru 등급 g·s·q·e → Safe=g, Questionable=s·q, Explicit=e (쉼표로 여러 개)
+        let codes = rating.ratings.sorted { $0.rawValue < $1.rawValue }.flatMap { rating -> [String] in
+            switch rating {
+            case .safe: ["g"]
+            case .questionable: ["s", "q"]
+            case .explicit: ["e"]
+            }
+        }
+        return "rating:" + codes.joined(separator: ",")
     }
 
     private static func filter(_ posts: [GalleryPost], rating: GalleryRatingFilter) -> [GalleryPost] {

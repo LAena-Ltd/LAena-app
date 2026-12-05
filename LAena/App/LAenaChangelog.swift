@@ -21,6 +21,10 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.4.2", date: "2026년 12월 5일", changes: [
+            .init(kind: .new, module: .gallery, text: "등급을 Safe · Questionable · Explicit 각각 켜고 끌 수 있습니다. 갤러리 위쪽에 바로 보입니다. (Explicit만 보기도 가능)"),
+            .init(kind: .improved, module: .gallery, text: "사이트 고르기도 위쪽으로 옮겼습니다. 처음 기본값은 Safe만이라 성인 그림이 안 보였어요. Questionable·Explicit을 켜면 보입니다."),
+        ]),
         LAenaRelease(version: "1.4.1", date: "2026년 12월 5일", changes: [
             .init(kind: .new, module: .gallery, text: "분석함: AI 코멘트를 받은 그림을 코멘트와 함께 이 iPad에 저장합니다. 갤러리 위쪽 '분석함'에서 인터넷이나 Mac 없이 다시 볼 수 있어요."),
             .init(kind: .new, module: .gallery, text: "코멘트를 받으면 자동으로 저장하고(끌 수 있음), 페르소나마다 코멘트를 따로 보관합니다. 원본 화질 저장도 고를 수 있어요."),

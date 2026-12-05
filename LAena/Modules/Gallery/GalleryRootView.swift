@@ -98,6 +98,37 @@ struct GalleryRootView: View {
             .frame(maxWidth: 520)
 
             HStack(spacing: 8) {
+                Menu {
+                    Picker("사이트", selection: $store.source) {
+                        ForEach(GallerySource.allCases) { source in
+                            Text("\(source.title) — \(source.note)").tag(source)
+                        }
+                    }
+                } label: {
+                    Label(store.source.title, systemImage: "globe")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color(.secondarySystemFill), in: Capsule())
+                }
+                .accessibilityLabel("사이트: \(store.source.title)")
+
+                Divider().frame(height: 20)
+
+                ForEach(ContentRating.allCases, id: \.self) { rating in
+                    GalleryRatingToggle(rating: rating, isOn: store.rating.allows(rating),
+                                        disabled: store.source.safeOnly && rating != .safe) {
+                        store.rating.toggle(rating)
+                    }
+                }
+            }
+            if store.source.safeOnly && !store.rating.allows(.safe) {
+                Text("Konachan(konachan.net)은 Safe 그림만 있어요. Safe를 켜거나 yande.re를 고르세요.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+
+            HStack(spacing: 8) {
                 if store.feed == .popular && store.activeTags.isEmpty {
                     Picker("기간", selection: $store.period) {
                         ForEach(GalleryPeriod.allCases) { Text($0.title).tag($0) }
@@ -242,28 +273,13 @@ struct GalleryRootView: View {
     private var toolbar: some ToolbarContent {
         @Bindable var store = store
         ToolbarItemGroup(placement: .primaryAction) {
-            Menu {
-                Picker("사이트", selection: $store.source) {
-                    ForEach(GallerySource.allCases) { source in
-                        Text(source.title).tag(source)
-                    }
-                }
+            Button {
+                blurSensitive.toggle()
             } label: {
-                Label(store.source.title, systemImage: "globe")
-                    .labelStyle(.titleAndIcon)
+                Label(blurSensitive ? "흐리게 끄기" : "Q·E 흐리게",
+                      systemImage: blurSensitive ? "eye.slash" : "eye")
             }
-
-            Menu {
-                Picker("등급", selection: $store.rating) {
-                    ForEach(GalleryRatingFilter.allCases) { rating in
-                        Label(rating.title, systemImage: rating.symbol).tag(rating)
-                    }
-                }
-                Toggle("수위 있는 그림 흐리게", isOn: $blurSensitive)
-            } label: {
-                Label(store.rating.title, systemImage: store.rating.symbol)
-                    .labelStyle(.titleAndIcon)
-            }
+            .accessibilityLabel(blurSensitive ? "수위 있는 그림 흐리게 끄기" : "수위 있는 그림 흐리게")
 
             Button {
                 showSettings = true
@@ -329,11 +345,44 @@ private struct GalleryCell: View {
     }
 }
 
+/// 등급 하나 켜고 끄는 칩 (Safe 초록 · Questionable 주황 · Explicit 빨강)
+private struct GalleryRatingToggle: View {
+    let rating: ContentRating
+    let isOn: Bool
+    let disabled: Bool
+    let action: () -> Void
+
+    private var color: Color {
+        switch rating {
+        case .safe: .green
+        case .questionable: .orange
+        case .explicit: .red
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                Text(rating.title)
+            }
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .foregroundStyle(isOn ? .white : .primary)
+            .background(isOn ? color : Color(.secondarySystemFill), in: Capsule())
+            .opacity(disabled ? 0.4 : 1)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(rating.title) \(isOn ? "켜짐" : "꺼짐")")
+    }
+}
+
 struct GalleryRatingBadge: View {
     let rating: ContentRating
 
     var body: some View {
-        Text(rating == .explicit ? "19" : "Q")
+        Text(rating.shortTitle)
             .font(.caption2.weight(.bold))
             .foregroundStyle(.white)
             .padding(.horizontal, 6)
