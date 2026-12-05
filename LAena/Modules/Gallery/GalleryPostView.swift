@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 
 /// 그림 한 장: 크게 보기 · 좋아요 · 태그 · Mac에 설명 부탁하기
 struct GalleryPostView: View {
@@ -184,23 +185,33 @@ struct GalleryPostView: View {
 
 // MARK: - AI 코멘트
 
-/// Mac이 만든 설명 + 페르소나 코멘트. 받은 코멘트는 그림과 함께 분석함(iPad)에 저장
+/// Mac이 만든 설명 + 페르소나 코멘트 또는 번역만. 받은 것은 그림과 함께 분석함(iPad)에 저장
 private struct GalleryCommentSection: View {
     let post: GalleryPost
     @Environment(GalleryCaptionClient.self) private var caption
     @Environment(GalleryArchive.self) private var archive
     @Environment(TigerHostBrowser.self) private var tiger
 
-    /// Mac에서 방금 받은 코멘트
+    /// Mac에서 방금 받은 코멘트 (또는 번역)
     @State private var fetched: PersonaResult?
     @State private var working = false
     @State private var problem: String?
     @State private var started: Date?
 
-    /// 보여 줄 코멘트: Mac에서 받은 것 → 분석함에 있는 이 페르소나 것 → (Mac이 없으면) 분석함의 아무 페르소나 것
+    /// 번역 기다리는 영어 설명
+    private struct PendingTranslation {
+        var english: CaptionResult
+        var started: Date
+        /// 번역이 끝나면 분석함에 저장할지
+        var save: Bool
+    }
+    @State private var pending: PendingTranslation?
+    @State private var translation: TranslationSession.Configuration?
+
+    /// 보여 줄 코멘트: 방금 받은 것 → 분석함에 있는 것 → (Mac이 없으면) 분석함의 아무 것
     private var result: PersonaResult? {
-        if let fetched { return fetched }
-        if let saved = archive.comment(for: post, persona: caption.personaID) { return saved }
+        if let fetched, fetched.persona == caption.activeID { return fetched }
+        if let saved = archive.comment(for: post, persona: caption.activeID) { return saved }
         if caption.baseURL == nil { return archive.entry(for: post)?.comments.values.first }
         return nil
     }
@@ -213,7 +224,7 @@ private struct GalleryCommentSection: View {
                 Label("AI 코멘트", systemImage: "text.viewfinder")
                     .font(.headline)
                 Spacer()
-                if !caption.personas.isEmpty {
+                if caption.kind == .persona, !caption.personas.isEmpty {
                     Picker("페르소나", selection: $caption.personaID) {
                         ForEach(caption.personas) { Text($0.name).tag($0.id) }
                     }
@@ -221,6 +232,12 @@ private struct GalleryCommentSection: View {
                     .disabled(working)
                 }
             }
+
+            Picker("코멘트 종류", selection: $caption.kind) {
+                ForEach(GalleryCaptionClient.CommentKind.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(working)
 
             if let result {
                 resultView(result)
@@ -246,16 +263,61 @@ private struct GalleryCommentSection: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassBackground(in: RoundedRectangle(cornerRadius: LAenaTheme.tileCorner, style: .continuous))
-        .task(id: "\(post.id)|\(caption.personaID)|\(caption.baseURL?.absoluteString ?? "")") {
+        .translationTask(translation) { session in
+            await translate(using: session)
+        }
+        .task(id: "\(post.id)|\(caption.activeID)|\(caption.baseURL?.absoluteString ?? "")") {
             fetched = nil
             problem = nil
             // 분석함에 있으면 Mac에 묻지 않음
-            guard archive.comment(for: post, persona: caption.personaID) == nil else { return }
-            // Mac에 이미 만든 코멘트가 있으면 모델을 켜지 않고 바로 보여 줌
-            guard let saved = try? await caption.comment(for: post, onlySaved: true) else { return }
-            fetched = saved
-            // 분석함에 있는 그림이면 이 페르소나 코멘트도 같이 보관 (그림은 다시 받지 않음)
-            if archive.contains(post) { await archive.save(post, comment: saved) }
+            guard archive.comment(for: post, persona: caption.activeID) == nil else { return }
+            // Mac에 이미 만든 설명이 있으면 모델을 켜지 않고 바로 보여 줌
+            switch caption.kind {
+            case .persona:
+                guard let saved = try? await caption.comment(for: post, onlySaved: true) else { return }
+                fetched = saved
+                // 분석함에 있는 그림이면 이 코멘트도 같이 보관 (그림은 다시 받지 않음)
+                if archive.contains(post) { await archive.save(post, comment: saved) }
+            case .translate:
+                guard let english = try? await caption.caption(for: post, mode: .long, onlySaved: true) else { return }
+                requestTranslation(english, save: archive.contains(post))
+            }
+        }
+    }
+
+    // MARK: 번역 (이 iPad의 애플 번역, 인터넷의 AI로 보내지 않음)
+
+    private func requestTranslation(_ english: CaptionResult, save: Bool) {
+        working = true
+        pending = PendingTranslation(english: english, started: started ?? .now, save: save)
+        if translation == nil {
+            translation = .init(source: Locale.Language(identifier: "en"), target: Locale.Language(identifier: "ko"))
+        } else {
+            translation?.invalidate()
+        }
+    }
+
+    private func translate(using session: TranslationSession) async {
+        guard let job = pending else { return }
+        defer {
+            pending = nil
+            working = false
+        }
+        do {
+            let response = try await session.translate(job.english.text)
+            let translated = PersonaResult(
+                key: post.id,
+                persona: GalleryCaptionClient.translateID,
+                text: response.targetText,
+                caption: job.english.text,
+                provider: nil,
+                refused: false,
+                cached: job.english.cached,
+                seconds: Date().timeIntervalSince(job.started))
+            fetched = translated
+            if job.save { await archive.save(post, comment: translated) }
+        } catch {
+            problem = "번역하지 못했습니다. 설정 › 앱 › 번역에서 한국어·영어를 받아 두었는지 확인하세요. (\(error.localizedDescription))"
         }
     }
 
@@ -319,7 +381,7 @@ private struct GalleryCommentSection: View {
                 HStack(spacing: 10) {
                     ProgressView()
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(mac)이(가) 그림을 보는 중…")
+                        Text(pending != nil ? "번역하는 중…" : "\(mac)이(가) 그림을 보는 중…")
                         if let started {
                             Text("모델이 꺼져 있었으면 20초쯤 걸려요 · \(started, style: .timer)")
                                 .font(.caption)
@@ -339,11 +401,15 @@ private struct GalleryCommentSection: View {
                     Button {
                         Task { await ask() }
                     } label: {
-                        Label("코멘트 받기", systemImage: "sparkles")
+                        if caption.kind == .translate {
+                            Label("번역 받기", systemImage: "character.book.closed")
+                        } else {
+                            Label("코멘트 받기", systemImage: "sparkles")
+                        }
                     }
                     .laenaGlassButton(prominent: true)
                     .tint(LAenaModule.gallery.color)
-                    Text("\(mac)의 로컬 모델이 그림을 영어로 설명하고, 안전 등급은 Gemini · 그 외는 Grok이 페르소나 말투로 다듬습니다. AI에는 그림이 아니라 설명 글만 갑니다.\(archive.autoSave ? " 받은 코멘트는 그림과 함께 분석함에 저장됩니다." : "")")
+                    Text(explanation(mac: mac))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -351,24 +417,48 @@ private struct GalleryCommentSection: View {
         }
     }
 
+    private func explanation(mac: String) -> String {
+        let save = archive.autoSave ? " 받은 것은 그림과 함께 분석함에 저장됩니다." : ""
+        switch caption.kind {
+        case .persona:
+            return "\(mac)의 로컬 모델이 그림을 영어로 설명하고, 안전 등급은 Gemini · 그 외는 Grok이 페르소나 말투로 다듬습니다. AI에는 그림이 아니라 설명 글만 갑니다." + save
+        case .translate:
+            return "\(mac)의 로컬 모델이 그림을 영어로 자세히 설명하고, 이 iPad가 그대로 한국어로 번역합니다. 외부 AI를 거치지 않아 거절이나 순화가 없습니다. 처음 한 번은 번역 언어를 내려받을지 묻습니다." + save
+        }
+    }
+
     private func ask() async {
         working = true
         started = .now
         problem = nil
-        defer { working = false }
         do {
-            let comment = try await caption.comment(for: post)
-            fetched = comment
-            if let comment, archive.autoSave {
-                await archive.save(post, comment: comment)
+            switch caption.kind {
+            case .persona:
+                defer { working = false }
+                let comment = try await caption.comment(for: post)
+                fetched = comment
+                if let comment, archive.autoSave {
+                    await archive.save(post, comment: comment)
+                }
+            case .translate:
+                guard let english = try await caption.caption(for: post, mode: .long) else {
+                    working = false
+                    return
+                }
+                // 번역이 끝나면 translate(using:)에서 working을 끔
+                requestTranslation(english, save: archive.autoSave)
             }
         } catch {
+            working = false
             if (error as? URLError)?.code == .cancelled { return }
             problem = error.localizedDescription
         }
     }
 
     private func footnote(_ result: PersonaResult) -> String {
+        if result.persona == GalleryCaptionClient.translateID {
+            return "번역만 · 이 iPad에서 번역 · " + (result.cached ? "저장된 설명" : String(format: "%.0f초", result.seconds))
+        }
         let who = caption.personas.first { $0.id == result.persona }?.name ?? result.persona
         let by = result.refused ? "AI가 거절해서 영어 설명을 보여 줌" : (result.provider?.title ?? "")
         let time = result.cached ? "저장된 코멘트" : String(format: "%.0f초", result.seconds)

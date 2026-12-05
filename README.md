@@ -28,6 +28,7 @@
   등급 고르기(안전만·수위 조금·전부), 미성년 태그 그림은 아예 안 보입니다. 그림을 열면 Mac에 `AI 코멘트`를 부탁할 수 있습니다
   (Mac은 Tiger로 찾은 기기에 52791 포트로 붙음. 밖에서는 갤러리 설정에 Tailscale 주소).
   받은 코멘트는 그림과 함께 `분석함`(Application Support/Gallery/Analyzed)에 저장돼 오프라인으로 다시 볼 수 있습니다.
+  `번역만`을 고르면 Mac의 영어 긴 설명을 iPad의 애플 번역(Translation 프레임워크)으로 한국어로 옮깁니다 (외부 AI 안 거침).
   한국 통신망에서는 danbooru.donmai.us · konachan.com · gelbooru.com 접속이 막혀 있어 yande.re가 기본입니다.
 - **설정**: 테마(기본 다크), PadDesk 설정, Tiger 보관 설정.
 

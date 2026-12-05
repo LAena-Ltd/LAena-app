@@ -24,9 +24,34 @@ final class GalleryCaptionClient {
         didSet { UserDefaults.standard.set(personaID, forKey: Keys.persona) }
     }
 
+    /// 코멘트 종류: 페르소나 말투(Gemini·Grok) 또는 번역만(iPad의 애플 번역)
+    enum CommentKind: String, CaseIterable, Identifiable {
+        case persona
+        case translate
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .persona: "페르소나"
+            case .translate: "번역만"
+            }
+        }
+    }
+
+    var kind: CommentKind {
+        didSet { UserDefaults.standard.set(kind.rawValue, forKey: Keys.kind) }
+    }
+
+    /// 분석함에 번역을 보관할 때 쓰는 이름 (페르소나 id 자리)
+    static let translateID = "_translate"
+
+    /// 지금 보여 줄 코멘트의 열쇠
+    var activeID: String { kind == .translate ? Self.translateID : personaID }
+
     private enum Keys {
         static let address = "gallery.captionAddress"
         static let persona = "gallery.persona"
+        static let kind = "gallery.commentKind"
     }
 
     private static let session: URLSession = {
@@ -40,6 +65,7 @@ final class GalleryCaptionClient {
     init() {
         manualAddress = UserDefaults.standard.string(forKey: Keys.address) ?? ""
         personaID = UserDefaults.standard.string(forKey: Keys.persona) ?? "curator"
+        kind = CommentKind(rawValue: UserDefaults.standard.string(forKey: Keys.kind) ?? "") ?? .persona
     }
 
     var baseURL: URL? {
@@ -104,12 +130,17 @@ final class GalleryCaptionClient {
         }
     }
 
-    /// 영어 설명만 (짧게·길게·태그)
-    func caption(for post: GalleryPost, mode: CaptionMode) async throws -> CaptionResult {
+    /// 영어 설명만 (짧게·길게·태그). `onlySaved`면 Mac에 저장된 것만 확인하고 없으면 nil
+    func caption(for post: GalleryPost, mode: CaptionMode, onlySaved: Bool = false) async throws -> CaptionResult? {
         guard let base = baseURL else { throw CaptionClientError.noHost }
         var url = base.appending(path: "caption")
-        url.append(queryItems: common(post) + [URLQueryItem(name: "mode", value: mode.rawValue)])
-        return try await get(url)
+        url.append(queryItems: common(post) + [URLQueryItem(name: "mode", value: mode.rawValue)]
+                   + (onlySaved ? [URLQueryItem(name: "cacheOnly", value: "1")] : []))
+        do {
+            return try await get(url)
+        } catch CaptionClientError.notSaved {
+            return nil
+        }
     }
 
     private func common(_ post: GalleryPost) -> [URLQueryItem] {
