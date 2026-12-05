@@ -70,9 +70,6 @@ final class CaptionServer: @unchecked Sendable {
         guard let raw = request.query["url"], let url = URL(string: raw), Self.isAllowed(url) else {
             return error("허용되지 않은 이미지 주소입니다", status: 403)
         }
-        if CaptionProtocol.hasBlockedTag(request.query["tags"] ?? "") {
-            return error("다루지 않는 태그가 있습니다", status: 403)
-        }
         let mode = CaptionMode(rawValue: request.query["mode"] ?? "") ?? .short
         let key = Self.key(request, url)
 
@@ -111,9 +108,6 @@ final class CaptionServer: @unchecked Sendable {
     private func personaComment(_ request: HTTPRequest) -> HTTPResponse {
         guard let raw = request.query["url"], let url = URL(string: raw), Self.isAllowed(url) else {
             return error("허용되지 않은 이미지 주소입니다", status: 403)
-        }
-        if CaptionProtocol.hasBlockedTag(request.query["tags"] ?? "") {
-            return error("다루지 않는 태그가 있습니다", status: 403)
         }
         guard let persona = book.find(request.query["persona"]) else {
             return error("페르소나가 없습니다", status: 404)

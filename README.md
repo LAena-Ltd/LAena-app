@@ -25,7 +25,7 @@
 - **PadDesk / Tiger 탭**: 원래 앱 화면 그대로. iPad에서는 위쪽 탭 막대를 사이드바로 펼칠 수 있습니다.
 - **Gallery 탭**: yande.re · Konachan(konachan.net) · Danbooru 그림을 추천·인기·최신·좋아요로 봅니다.
   ♥하면 태그·작가 점수가 오르고(별로예요는 내림), 추천은 점수 높은 태그로 검색해 태그 점수 합으로 순위를 매깁니다 (이 iPad에만 저장).
-  등급 고르기(안전만·수위 조금·전부), 미성년 태그 그림은 아예 안 보입니다. 그림을 열면 Mac에 `AI 코멘트`를 부탁할 수 있습니다
+  등급을 고를 수 있습니다. 그림을 열면 Mac에 `AI 코멘트`를 부탁할 수 있습니다
   (Mac은 Tiger로 찾은 기기에 52791 포트로 붙음. 밖에서는 갤러리 설정에 Tailscale 주소).
   받은 코멘트는 그림과 함께 `분석함`(Application Support/Gallery/Analyzed)에 저장돼 오프라인으로 다시 볼 수 있습니다.
   `번역만`을 고르면 Mac의 영어 긴 설명을 iPad의 애플 번역(Translation 프레임워크)으로 한국어로 옮깁니다 (외부 AI 안 거침).
@@ -38,7 +38,7 @@
   모델은 요청이 올 때만 켜지고(약 7.5GB) 쉬면 1분 뒤 꺼집니다. 원격 화면이 연결되면 바로 끄고 쉽니다.
   필요: `brew install llama.cpp`, 모델 파일은 `/Volumes/outssd/models/joycaption-beta-one/` (창의 Caption에서 변경).
 - **페르소나 코멘트**: `GET :52791/persona?url=…&rating=s|q|e&persona=<id>` — 영어 캡션을 Gemini(s 등급)·Grok(q·e 등급)이
-  페르소나 말투의 한국어 2~4문장으로 다듬습니다. 한쪽이 거부하면 다른 쪽에 한 번, 둘 다 거부하면 영어 캡션. 미성년 태그는 403.
+  페르소나 말투의 한국어 2~4문장으로 다듬습니다. 한쪽이 거부하면 다른 쪽에 한 번, 둘 다 거부하면 영어 캡션을 돌려줍니다.
   API 키는 창의 Caption › 페르소나 · AI에서 입력 (키체인 저장). AI에는 이미지가 아니라 설명 글만 보냅니다.
 - 창: `개요`(두 서비스 상태·주소·권한·로그인 시 실행) · `PadDesk` · `Tiger`.
 - 예전 PadDesk Host / Tiger connect Host가 같이 켜져 있으면 개요에서 알려줍니다. 둘 다 끄고 LAena Host만 쓰면 됩니다.

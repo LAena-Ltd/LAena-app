@@ -1,7 +1,7 @@
 import Foundation
 
 /// booru 사이트(yande.re · Konachan · Danbooru)에서 그림 목록을 받아옵니다.
-/// 로그인 없이 공개 API만 씁니다. 미성년 태그가 붙은 그림은 여기서 걸러서 화면에 아예 오지 않습니다.
+/// 로그인 없이 공개 API만 씁니다.
 enum BooruClient {
     static let pageSize = 40
 
@@ -79,7 +79,7 @@ enum BooruClient {
               let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
         return list.compactMap { item in
             let name = (item["name"] as? String) ?? (item["value"] as? String)
-            guard let name, !CaptionProtocol.blockedTags.contains(name) else { return nil }
+            guard let name else { return nil }
             let count = (item["count"] as? Int) ?? (item["post_count"] as? Int) ?? 0
             return (name, count)
         }
@@ -108,7 +108,7 @@ enum BooruClient {
     }
 
     private static func filter(_ posts: [GalleryPost], rating: GalleryRatingFilter) -> [GalleryPost] {
-        posts.filter { !$0.isBlocked && rating.allows($0.rating) }
+        posts.filter { rating.allows($0.rating) }
     }
 
     private static func fetch(_ url: URL, source: GallerySource) async throws -> [GalleryPost] {

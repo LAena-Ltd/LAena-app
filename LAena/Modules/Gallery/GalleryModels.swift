@@ -185,10 +185,6 @@ struct GalleryPost: Codable, Hashable, Identifiable, Sendable {
         let ext = fileURL.pathExtension.isEmpty ? "jpg" : fileURL.pathExtension
         return "\(source.rawValue)-\(postID).\(ext)"
     }
-
-    var isBlocked: Bool {
-        tags.contains { CaptionProtocol.blockedTags.contains($0) }
-    }
 }
 
 /// 추천 점수에 쓰지 않는 태그 (그림 내용과 상관없음)

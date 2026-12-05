@@ -16,7 +16,6 @@ import Foundation
 ///       · 로컬 캡션(영어)을 만든 뒤 Gemini(s 등급) / Grok(q·e 등급)이 페르소나 말투의 한국어로 다듬음
 ///       · 한쪽이 거부하면 다른 쪽으로 한 번, 둘 다 거부하면 refused=true와 영어 캡션을 돌려줌
 ///   GET /personas                                   → [PersonaInfo]
-///   tags에 미성년 태그가 있으면 /caption·/persona 모두 403
 ///   오류는 CaptionError JSON. 503이면 Mac이 쉬는 중(원격 화면 연결 중·메모리 부족) → retryAfter초 뒤 다시
 enum CaptionProtocol {
     static let serviceType = "_laenacaption._tcp"
@@ -29,19 +28,6 @@ enum CaptionProtocol {
         "donmai.us", "safebooru.org", "gelbooru.com",
         "joyreactor.cc", "joyreactor.com", "reactor.cc",
     ]
-
-    /// 이 태그가 하나라도 있으면 분석도 페르소나도 하지 않음 (미성년 묘사)
-    static let blockedTags: Set<String> = [
-        "loli", "lolicon", "shota", "shotacon", "child", "children", "toddler",
-        "kindergarten_uniform", "elementary_school_student", "aged_down",
-        "gay",
-    ]
-
-    static func hasBlockedTag(_ tags: String) -> Bool {
-        tags.lowercased()
-            .split(whereSeparator: { $0 == " " || $0 == "," || $0 == "+" })
-            .contains { blockedTags.contains(String($0)) }
-    }
 }
 
 /// booru 등급. s = 안전, q = 애매(수영복·속옷 등), e = 노골적

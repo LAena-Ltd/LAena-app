@@ -71,12 +71,12 @@ final class GalleryStore {
 
     /// 좋아요 목록은 따로 받지 않고 바로 보여 줌
     var favoritePosts: [GalleryPost] {
-        taste.favorites.filter { rating.allows($0.rating) && !$0.isBlocked }
+        taste.favorites.filter { rating.allows($0.rating) }
     }
 
     /// 분석함 (iPad에 저장된 그림, 최근 저장 순)
     var analyzedPosts: [GalleryPost] {
-        archive.entries.map(\.post).filter { rating.allows($0.rating) && !$0.isBlocked }
+        archive.entries.map(\.post).filter { rating.allows($0.rating) }
     }
 
     func submitSearch() {
