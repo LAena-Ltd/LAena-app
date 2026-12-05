@@ -13,6 +13,10 @@ struct TigerRootView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     @AppStorage("lastHostID") private var lastHostID = ""
+    /// 접어 둔 공유 폴더 ("Mac 이름|폴더 경로", 줄바꿈으로 구분)
+    @AppStorage("tigerCollapsedRoots") private var collapsedRoots = ""
+    /// 사이드바에서 펼친 하위 폴더
+    @State private var expandedFolders: Set<String> = []
 
     private var allHosts: [DiscoveredHost] {
         browser.hosts + manualHosts.filter { manual in !browser.hosts.contains { $0.id == manual.id } }
@@ -99,15 +103,17 @@ struct TigerRootView: View {
                 }
             }
 
-            if connection.phase == .connected, let info = connection.info {
-                Section(info.rootName) {
-                    Label("전체 보기", systemImage: "square.grid.2x2")
-                        .badge(connection.rootPhotoCount)
-                        .tag(Optional(""))
-                    ForEach(connection.rootFolders) { folder in
-                        Label(folder.name, systemImage: "folder")
-                            .badge(folder.photoCount)
-                            .tag(Optional(folder.path))
+            if connection.phase == .connected {
+                ForEach(connection.roots) { root in
+                    Section(isExpanded: rootExpanded(root)) {
+                        Label("전체 보기", systemImage: "square.grid.2x2")
+                            .badge(root.photoCount)
+                            .tag(Optional(root.path))
+                        ForEach(connection.children[root.path] ?? []) { folder in
+                            FolderTreeRow(folder: folder, connection: connection, expanded: $expandedFolders)
+                        }
+                    } header: {
+                        Text(root.name)
                     }
                 }
             }
@@ -122,6 +128,58 @@ struct TigerRootView: View {
             }
         }
         .refreshable { await connection.refreshRoot() }
+        .toolbar {
+            if connection.phase == .connected, !connection.roots.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        withAnimation { toggleAllRoots() }
+                    } label: {
+                        Label(anyRootExpanded ? "모두 접기" : "모두 펼치기",
+                              systemImage: anyRootExpanded ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: 접기
+
+    private func rootKey(_ root: ConnectionModel.SharedRoot) -> String {
+        "\(connection.client?.name ?? "")|\(root.path)"
+    }
+
+    private var collapsedSet: Set<String> {
+        Set(collapsedRoots.split(separator: "\n").map(String.init))
+    }
+
+    private func rootExpanded(_ root: ConnectionModel.SharedRoot) -> Binding<Bool> {
+        let key = rootKey(root)
+        return Binding(
+            get: { !collapsedSet.contains(key) },
+            set: { expanded in
+                var set = collapsedSet
+                if expanded { set.remove(key) } else { set.insert(key) }
+                collapsedRoots = set.sorted().joined(separator: "\n")
+            }
+        )
+    }
+
+    private var anyRootExpanded: Bool {
+        let set = collapsedSet
+        return connection.roots.contains { !set.contains(rootKey($0)) }
+    }
+
+    /// 하나라도 펼쳐져 있으면 전부 접고(하위 폴더도), 다 접혀 있으면 전부 펼침
+    private func toggleAllRoots() {
+        var set = collapsedSet
+        let keys = connection.roots.map(rootKey)
+        if anyRootExpanded {
+            set.formUnion(keys)
+            expandedFolders = []
+        } else {
+            set.subtract(keys)
+        }
+        collapsedRoots = set.sorted().joined(separator: "\n")
     }
 
     @ViewBuilder
@@ -208,7 +266,8 @@ struct TigerRootView: View {
     private func connect(_ host: DiscoveredHost) {
         connection.connect(to: host) {
             lastHostID = host.id
-            selectedFolder = ""
+            expandedFolders = []
+            selectedFolder = connection.roots.first?.path ?? ""
         }
     }
 
@@ -227,6 +286,49 @@ struct TigerRootView: View {
                 if newValue == nil, let batch = saver.exportBatch {
                     saver.finishExport(batch, completed: false)
                 }
+            }
+        )
+    }
+}
+
+// MARK: - 사이드바 폴더 (펼치면 하위 폴더)
+
+private struct FolderTreeRow: View {
+    let folder: FolderEntry
+    let connection: ConnectionModel
+    @Binding var expanded: Set<String>
+
+    var body: some View {
+        if (folder.folderCount ?? 0) > 0 {
+            DisclosureGroup(isExpanded: isExpanded) {
+                if let children = connection.children[folder.path] {
+                    ForEach(children) { child in
+                        FolderTreeRow(folder: child, connection: connection, expanded: $expanded)
+                    }
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .task { await connection.loadChildren(folder.path) }
+                }
+            } label: {
+                row
+            }
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
+        Label(folder.name, systemImage: "folder")
+            .badge(folder.photoCount)
+            .tag(Optional(folder.path))
+    }
+
+    private var isExpanded: Binding<Bool> {
+        Binding(
+            get: { expanded.contains(folder.path) },
+            set: { open in
+                if open { expanded.insert(folder.path) } else { expanded.remove(folder.path) }
             }
         )
     }

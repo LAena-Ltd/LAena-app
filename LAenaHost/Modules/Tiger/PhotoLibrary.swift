@@ -3,13 +3,82 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// 공유 폴더 안의 사진을 읽고, 썸네일과 미리보기를 만들어 디스크에 캐시합니다.
+/// 여러 공유 폴더를 하나로 묶습니다. iPad에 보내는 경로의 맨 앞 칸이 공유 폴더 이름이고,
+/// 빈 경로는 공유 폴더 목록입니다.
+final class SharedLibrary: @unchecked Sendable {
+    let libraries: [PhotoLibrary]
+
+    init(roots: [URL]) {
+        var used = Set<String>()
+        libraries = roots.map { url in
+            // 이름이 같은 폴더가 둘이면 "사진 (2)"처럼 구분
+            let base = Self.displayName(of: url)
+            var alias = base
+            var index = 2
+            while used.contains(alias.lowercased()) {
+                alias = "\(base) (\(index))"
+                index += 1
+            }
+            used.insert(alias.lowercased())
+            return PhotoLibrary(root: url, alias: alias)
+        }
+    }
+
+    /// 예전 iPad 앱이 보는 이름 (공유 폴더 하나일 때와 같게)
+    var rootName: String {
+        libraries.count == 1 ? libraries[0].alias : "공유 폴더"
+    }
+
+    var rootEntries: [FolderEntry] {
+        libraries.map { $0.rootEntry() }
+    }
+
+    /// "공유 폴더 이름/하위/경로" → (그 공유 폴더, 그 안의 상대 경로)
+    func locate(_ path: String) -> (library: PhotoLibrary, relative: String)? {
+        let parts = path.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: true)
+        guard let first = parts.first,
+              let library = libraries.first(where: { $0.alias == first }) else { return nil }
+        return (library, parts.count > 1 ? String(parts[1]) : "")
+    }
+
+    func listing(_ path: String) throws -> FolderListing {
+        if path.split(separator: "/").allSatisfy({ $0 == "." || $0 == ".." }) {
+            return FolderListing(name: rootName, path: "", folders: rootEntries, photos: [])
+        }
+        guard let (library, relative) = locate(path) else { throw CocoaError(.fileNoSuchFile) }
+        return try library.listing(relative)
+    }
+
+    func renderedJPEG(_ path: String, maxPixel: Int, kind: String) -> Data? {
+        locate(path).flatMap { $0.library.renderedJPEG($0.relative, maxPixel: maxPixel, kind: kind) }
+    }
+
+    func original(_ path: String) -> (data: Data, mimeType: String)? {
+        locate(path).flatMap { $0.library.original($0.relative) }
+    }
+
+    func metadata(_ path: String) -> PhotoMeta? {
+        locate(path).flatMap { $0.library.metadata($0.relative) }
+    }
+
+    private static func displayName(of url: URL) -> String {
+        var name = url.lastPathComponent
+        if name.isEmpty || name == "/" { name = FileManager.default.displayName(atPath: url.path) }
+        name = name.replacingOccurrences(of: "/", with: "∕")
+        return name.isEmpty ? "폴더" : name
+    }
+}
+
+/// 공유 폴더 하나 안의 사진을 읽고, 썸네일과 미리보기를 만들어 디스크에 캐시합니다.
 final class PhotoLibrary: @unchecked Sendable {
     let root: URL
+    /// iPad에 보이는 이 공유 폴더의 이름 (경로 맨 앞 칸)
+    let alias: String
     private let cacheDirectory: URL
     private let renderLimiter = DispatchSemaphore(value: max(2, ProcessInfo.processInfo.activeProcessorCount))
 
-    init(root: URL) {
+    init(root: URL, alias: String) {
+        self.alias = alias
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let rootHash = Self.hash(self.root.path).prefix(12)
@@ -19,7 +88,22 @@ final class PhotoLibrary: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
     }
 
-    var rootName: String { root.lastPathComponent }
+    /// 공유 폴더 안의 상대 경로 → iPad에 보내는 경로 (맨 앞에 공유 폴더 이름)
+    private func shared(_ relativePath: String) -> String {
+        relativePath.isEmpty ? alias : alias + "/" + relativePath
+    }
+
+    /// 공유 폴더 목록에 보일 이 폴더 자체
+    func rootEntry() -> FolderEntry {
+        let summary = quickSummary(of: root)
+        return FolderEntry(
+            name: alias,
+            path: alias,
+            photoCount: summary.photos,
+            cover: summary.cover.map { shared($0) },
+            folderCount: summary.folders
+        )
+    }
 
     // MARK: - 경로
 
@@ -64,17 +148,18 @@ final class PhotoLibrary: @unchecked Sendable {
 
             if values?.isDirectory == true {
                 if values?.isPackage == true { continue } // .photoslibrary 같은 패키지는 건너뜀
-                let (count, cover) = quickPhotoSummary(of: url)
+                let summary = quickSummary(of: url)
                 folders.append(FolderEntry(
                     name: name,
-                    path: childPath,
-                    photoCount: count,
-                    cover: cover.map { childPath + "/" + $0 }
+                    path: shared(childPath),
+                    photoCount: summary.photos,
+                    cover: summary.cover.map { shared(childPath + "/" + $0) },
+                    folderCount: summary.folders
                 ))
             } else if PhotoTypes.isPhoto(name) {
                 photos.append(PhotoEntry(
                     name: name,
-                    path: childPath,
+                    path: shared(childPath),
                     size: Int64(values?.fileSize ?? 0),
                     modified: values?.contentModificationDate ?? .distantPast,
                     created: values?.creationDate ?? values?.contentModificationDate ?? .distantPast
@@ -86,19 +171,33 @@ final class PhotoLibrary: @unchecked Sendable {
         photos.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 
         return FolderListing(
-            name: clean.isEmpty ? rootName : directory.lastPathComponent,
-            path: clean,
+            name: clean.isEmpty ? alias : directory.lastPathComponent,
+            path: shared(clean),
             folders: folders,
             photos: photos
         )
     }
 
-    private func quickPhotoSummary(of folder: URL) -> (Int, String?) {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return (0, nil) }
-        let photos = names
-            .filter { !$0.hasPrefix(".") && PhotoTypes.isPhoto($0) }
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        return (photos.count, photos.first)
+    /// 폴더 바로 안의 사진 수·하위 폴더 수·표지 사진 이름 (하위 폴더 안까지는 세지 않음)
+    private func quickSummary(of folder: URL) -> (photos: Int, folders: Int, cover: String?) {
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey]
+        guard let contents = try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]
+        ) else { return (0, 0, nil) }
+        var photos: [String] = []
+        var folders = 0
+        for url in contents {
+            let name = url.lastPathComponent
+            if name.hasPrefix(".") { continue }
+            if PhotoTypes.isPhoto(name) {
+                photos.append(name)
+            } else if let values = try? url.resourceValues(forKeys: Set(keys)),
+                      values.isDirectory == true, values.isPackage != true {
+                folders += 1
+            }
+        }
+        let cover = photos.min { $0.localizedStandardCompare($1) == .orderedAscending }
+        return (photos.count, folders, cover)
     }
 
     // MARK: - 이미지

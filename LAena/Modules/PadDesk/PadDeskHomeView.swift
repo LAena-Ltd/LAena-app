@@ -5,6 +5,7 @@ struct PadDeskHomeView: View {
     @EnvironmentObject private var browser: PadDeskHostBrowser
     @Environment(LAenaRouter.self) private var router
     @ObservedObject private var settings = ClientSettings.shared
+    @ObservedObject private var wired = PadDeskWiredLink.shared
 
     @State private var passwordTarget: ConnectTarget?
     @State private var passwordInput = ""
@@ -17,7 +18,11 @@ struct PadDeskHomeView: View {
         NavigationStack {
             List {
                 Section {
-                    if browser.hosts.isEmpty {
+                    // USB 케이블로만 보이는 Mac (Wi‑Fi에서 안 보일 때)
+                    if let name = wired.hostName, !browser.hosts.contains(where: { $0.name == name }) {
+                        hostRow(.wired(name), icon: "cable.connector", subtitle: "USB 케이블로 연결됨")
+                    }
+                    if browser.hosts.isEmpty && wired.hostName == nil {
                         HStack(spacing: 12) {
                             ProgressView()
                             VStack(alignment: .leading, spacing: 2) {
@@ -30,7 +35,11 @@ struct PadDeskHomeView: View {
                         .padding(.vertical, 6)
                     }
                     ForEach(browser.hosts) { host in
-                        hostRow(host, icon: "desktopcomputer", subtitle: "같은 네트워크")
+                        if host.name == wired.hostName {
+                            hostRow(host, icon: "cable.connector", subtitle: "USB 케이블로 연결됨 · 유선을 먼저 씀")
+                        } else {
+                            hostRow(host, icon: "desktopcomputer", subtitle: "같은 네트워크")
+                        }
                     }
                 } header: {
                     Text("내 Mac")
@@ -60,7 +69,8 @@ struct PadDeskHomeView: View {
                 Section {
                     tipRow("bolt.fill", "키보드는 누르는 즉시 전송되고, 한글은 Mac에서 조합되어 입력 지연이 없습니다.")
                     tipRow("ipad.landscape", "'iPad 전용 화면' 모드는 Mac 화면을 iPad 비율·해상도에 정확히 맞춥니다.")
-                    tipRow("wifi", "가장 낮은 지연을 원하면 5GHz/6GHz Wi-Fi 또는 Mac 유선 연결을 쓰세요.")
+                    tipRow("cable.connector", "USB 케이블로 Mac에 꽂으면 Wi‑Fi보다 유선을 먼저 써서 더 빠르고 끊기지 않습니다. 보는 중에 꽂아도 유선으로 바뀝니다.")
+                    tipRow("wifi", "무선으로 쓸 때는 5GHz/6GHz Wi-Fi가 지연이 가장 적습니다.")
                 }
             }
             .navigationTitle("PadDesk")
@@ -114,7 +124,8 @@ struct PadDeskHomeView: View {
     private func handleRouterRequest() {
         guard let name = router.padDeskRequest else { return }
         router.padDeskRequest = nil
-        guard let target = browser.hosts.first(where: { $0.name == name }) else { return }
+        guard let target = browser.hosts.first(where: { $0.name == name })
+                ?? (wired.hostName == name ? .wired(name) : nil) else { return }
         // 탭 전환 애니메이션이 끝난 뒤에 세션 화면/비밀번호 창을 띄움
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))

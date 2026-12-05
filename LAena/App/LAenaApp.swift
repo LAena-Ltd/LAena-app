@@ -34,6 +34,8 @@ struct LAenaApp: App {
         _galleryStore = State(initialValue: GalleryStore(taste: taste, archive: archive))
         _galleryCaption = State(initialValue: caption)
         _galleryQueue = State(initialValue: GalleryQueue(caption: caption, archive: archive))
+        // PadDesk: USB 케이블로 Mac에 꽂으면 바로 유선 대기 연결을 받을 수 있게
+        PadDeskWiredLink.shared.start()
     }
 
     var body: some Scene {

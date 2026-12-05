@@ -54,6 +54,8 @@ struct FolderView: View {
 
     @AppStorage("gridColumns") private var columns = 5
     @AppStorage("photoSort") private var sort: PhotoSort = .name
+    /// 하위 폴더 카드 접기 (사진을 바로 보고 싶을 때)
+    @AppStorage("folderCardsCollapsed") private var foldersCollapsed = false
 
     @Namespace private var zoomNamespace
 
@@ -154,21 +156,52 @@ struct FolderView: View {
     }
 
     private func folderSection(_ folders: [FolderEntry]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("폴더")
-                .font(.title3.weight(.semibold))
-                .padding(.horizontal, 20)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132, maximum: 180), spacing: 16)], spacing: 18) {
-                ForEach(folders) { folder in
-                    NavigationLink(value: folder) {
-                        FolderCard(folder: folder, client: client)
-                    }
-                    .buttonStyle(.plain)
+        // 사진이 없는 폴더에서는 접어 두지 않음 (빈 화면이 되므로)
+        let collapsed = foldersCollapsed && !photos.isEmpty
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(.snappy) { foldersCollapsed.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("폴더")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text("\(folders.count)")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    Image(systemName: "chevron.down")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(collapsed ? -90 : 0))
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .disabled(photos.isEmpty)
+            .accessibilityLabel(collapsed ? "폴더 \(folders.count)개 펼치기" : "폴더 접기")
             .padding(.horizontal, 20)
+
+            if !collapsed {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 132, maximum: 180), spacing: 16)], spacing: 18) {
+                    ForEach(folders) { folder in
+                        NavigationLink(value: folder) {
+                            FolderCard(folder: folder, client: client)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
         .padding(.top, 8)
+    }
+
+    private func isSaved(_ photo: PhotoEntry) -> Bool {
+        if store.isSaved(host: client.name, path: photo.path) { return true }
+        guard let legacy = client.legacyPath(photo.path) else { return false }
+        return store.isSaved(host: client.name, path: legacy)
     }
 
     private var photoGrid: some View {
@@ -179,7 +212,7 @@ struct FolderView: View {
                     isRaw: photo.isRaw,
                     isSelecting: isSelecting,
                     isSelected: selection.contains(photo.id),
-                    isSaved: store.isSaved(host: client.name, path: photo.path)
+                    isSaved: isSaved(photo)
                 )
                 .id(photo.id)
                 .matchedTransitionSource(id: photo.id, in: zoomNamespace)

@@ -33,8 +33,11 @@ final class RemoteConnection {
     var autoRemoteQuality = true
     /// 이번 연결이 원격 경로인지 (TCP 연결 후 판정)
     private(set) var isRemote = false
+    /// 이번 연결이 USB 케이블 유선인지
+    private(set) var isWired = false
 
-    let queue = DispatchQueue(label: "paddesk.client.network", qos: .userInteractive)
+    /// 유선 대기 연결을 그대로 넘겨받으려고 PadDeskWiredLink와 같은 큐를 씀
+    let queue = PadDeskNetwork.clientQueue
     private var connection: MessageConnection?
     private var generation = 0
     private var userClosed = false
@@ -47,6 +50,15 @@ final class RemoteConnection {
 
     /// 메인 스레드에서 호출
     func connect(endpoint: NWEndpoint, password: String, hello: ClientHello) {
+        begin(NWConnection(to: endpoint, using: PadDeskNetwork.parameters()), wired: false, password: password, hello: hello)
+    }
+
+    /// USB 유선 대기 연결(이미 열린 연결)로 시작. 메인 스레드에서 호출
+    func connect(wired connection: NWConnection, password: String, hello: ClientHello) {
+        begin(connection, wired: true, password: password, hello: hello)
+    }
+
+    private func begin(_ nw: NWConnection, wired: Bool, password: String, hello: ClientHello) {
         connection?.onClose = nil
         connection?.cancel()
         generation += 1
@@ -58,12 +70,13 @@ final class RemoteConnection {
         lastProblem = nil
         self.password = password
         pendingHello = hello
+        isWired = wired
 
-        let nw = NWConnection(to: endpoint, using: PadDeskNetwork.parameters())
         let conn = MessageConnection(connection: nw, queue: queue)
         conn.onReady = { [weak self, weak conn] in
             self?.becameReady = true
-            self?.isRemote = RemoteConnection.isRemotePath(conn?.connection.currentPath)
+            // 유선은 이 iPad 안(루프백)으로 들어오므로 경로로 판단하지 않음
+            self?.isRemote = wired ? false : RemoteConnection.isRemotePath(conn?.connection.currentPath)
         }
         conn.onMessage = { [weak self, weak conn] message in
             guard let self, let conn else { return }
@@ -84,7 +97,7 @@ final class RemoteConnection {
             }
         }
         connection = conn
-        conn.start()
+        if wired { conn.adopt() } else { conn.start() }
 
         // 연결 시간 제한
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
@@ -112,6 +125,8 @@ final class RemoteConnection {
             reason = .userInitiated
         } else if authFailed {
             reason = .authenticationFailed
+        } else if !becameReady && isWired {
+            reason = .unreachable("USB 케이블 연결이 끊겼습니다.")
         } else if !becameReady {
             reason = .unreachable("Mac에 닿지 않습니다. 같은 Wi-Fi인지, Mac 방화벽이 LAena Host를 막고 있지 않은지 확인하세요. ("
                                   + (problem.map { $0.localizedDescription } ?? "응답 없음") + ")")

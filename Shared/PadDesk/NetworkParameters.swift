@@ -3,6 +3,9 @@ import Network
 import CryptoKit
 
 enum PadDeskNetwork {
+    /// iPad 쪽 연결 큐. 유선 대기 연결을 세션에 그대로 넘기려고 한 큐를 같이 씀
+    static let clientQueue = DispatchQueue(label: "paddesk.client.network", qos: .userInteractive)
+
     /// 순수 TCP (암호화·인증은 PadDeskAuth가 앱 수준에서 처리)
     static func parameters() -> NWParameters {
         let tcp = NWProtocolTCP.Options()

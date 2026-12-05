@@ -11,25 +11,25 @@ struct TigerHostPane: View {
                 .padding(.bottom, 8)
 
             Form {
-                Section("공유 폴더") {
-                    HStack(spacing: 12) {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: host.rootURL.path))
-                            .resizable()
-                            .frame(width: 32, height: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(host.rootURL.lastPathComponent)
-                                .font(.headline)
-                            Text(host.rootURL.path)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        Spacer()
-                        Button("변경…") { host.chooseFolder() }
+                Section {
+                    if host.roots.isEmpty {
+                        Text("공유하는 폴더가 없습니다. 아래 '폴더 추가…'로 iPad에서 볼 폴더를 고르세요.")
+                            .foregroundStyle(.secondary)
                     }
-                    Button("Finder에서 보기") { host.revealFolder() }
-                        .buttonStyle(.link)
+                    ForEach(host.roots, id: \.self) { url in
+                        folderRow(url)
+                    }
+                    .onMove { host.moveFolders(from: $0, to: $1) }
+                    Button {
+                        host.addFolders()
+                    } label: {
+                        Label("폴더 추가…", systemImage: "plus")
+                    }
+                } header: {
+                    Text("공유 폴더")
+                } footer: {
+                    Text("폴더마다 안에 든 하위 폴더까지 모두 공유됩니다. iPad의 Tiger에서는 공유 폴더별로 묶여 보이고, 하나씩 접고 펼 수 있어요. 끌어서 순서를 바꿀 수 있습니다.")
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("연결") {
@@ -64,6 +64,47 @@ struct TigerHostPane: View {
             .formStyle(.grouped)
         }
         .onAppear { host.refreshAddresses() }
+    }
+
+    private func folderRow(_ url: URL) -> some View {
+        let available = host.isAvailable(url)
+        return HStack(spacing: 12) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                .resizable()
+                .frame(width: 32, height: 32)
+                .opacity(available ? 1 : 0.4)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(url.lastPathComponent)
+                    .font(.headline)
+                Text(url.path)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !available {
+                    Text("찾을 수 없음 · 외장 디스크가 빠졌거나 폴더가 옮겨졌습니다")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+            Spacer()
+            Button {
+                host.reveal(url)
+            } label: {
+                Image(systemName: "magnifyingglass")
+            }
+            .buttonStyle(.borderless)
+            .disabled(!available)
+            .help("Finder에서 보기")
+            Button {
+                host.removeFolder(url)
+            } label: {
+                Image(systemName: "minus.circle.fill")
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.borderless)
+            .help("공유에서 빼기 (폴더는 지우지 않음)")
+        }
     }
 
     private var header: some View {

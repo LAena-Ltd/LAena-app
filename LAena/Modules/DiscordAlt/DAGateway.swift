@@ -22,6 +22,11 @@ actor DAGateway {
         case relationshipAdd(DARelationship)
         case relationshipRemove(String)
         case channelCreate(DAChannel)
+        case channelUpdate(DAChannel)
+        case channelDelete(DAChannelDelete)
+        case memberUpdate(DAMemberUpdate)
+        case roleUpdate(DARoleEvent)
+        case roleDelete(DARoleDelete)
         case reactionAdd(DAReactionEvent)
         case reactionRemove(DAReactionEvent)
         case typing(DATypingEvent)
@@ -262,6 +267,16 @@ actor DAGateway {
             if let v = body(DARelationshipRemove.self) { emit(.relationshipRemove(v.id)) }
         case "CHANNEL_CREATE":
             if let v = body(DAChannel.self) { emit(.channelCreate(v)) }
+        case "CHANNEL_UPDATE":
+            if let v = body(DAChannel.self) { emit(.channelUpdate(v)) }
+        case "CHANNEL_DELETE":
+            if let v = body(DAChannelDelete.self) { emit(.channelDelete(v)) }
+        case "GUILD_MEMBER_UPDATE":
+            if let v = body(DAMemberUpdate.self) { emit(.memberUpdate(v)) }
+        case "GUILD_ROLE_CREATE", "GUILD_ROLE_UPDATE":
+            if let v = body(DARoleEvent.self) { emit(.roleUpdate(v)) }
+        case "GUILD_ROLE_DELETE":
+            if let v = body(DARoleDelete.self) { emit(.roleDelete(v)) }
         case "MESSAGE_REACTION_ADD":
             if let v = body(DAReactionEvent.self) { emit(.reactionAdd(v)) }
         case "MESSAGE_REACTION_REMOVE":

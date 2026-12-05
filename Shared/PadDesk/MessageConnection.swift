@@ -49,6 +49,32 @@ final class MessageConnection {
         connection.start(queue: queue)
     }
 
+    /// 이미 열려 있는(ready) 연결을 넘겨받아 바로 주고받기 시작 (USB 유선 대기 연결).
+    /// 연결은 같은 queue에서 시작된 것이어야 함
+    func adopt() {
+        connection.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            self.onStateChange?(state)
+            switch state {
+            case .failed(let error):
+                self.close(error)
+            case .cancelled:
+                self.close(nil)
+            default:
+                break
+            }
+        }
+        queue.async { [weak self] in
+            guard let self, !self.closed else { return }
+            guard case .ready = self.connection.state else {
+                self.close(nil)
+                return
+            }
+            self.onReady?()
+            self.receiveHeader()
+        }
+    }
+
     /// 이후 송수신을 암호화. 수신 쪽은 반드시 queue(onMessage 처리 중)에서 호출할 것
     func enableEncryption(sendKey: SymmetricKey, receiveKey: SymmetricKey) {
         sendLock.lock()

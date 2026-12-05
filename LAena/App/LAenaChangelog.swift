@@ -21,6 +21,14 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.4.7", date: "2026년 12월 6일", changes: [
+            .init(kind: .new, module: .padDesk, text: "USB 유선 연결: iPad를 케이블로 Mac에 꽂으면 Wi‑Fi보다 유선을 먼저 씁니다. 보는 중에 꽂으면 유선으로 바뀌고, 빼면 Wi‑Fi로 돌아갑니다. (Mac의 LAena Host도 이 버전이어야 합니다)"),
+            .init(kind: .improved, module: .padDesk, text: "Mac 목록에 케이블로 이어진 Mac이 맨 위에 케이블 표시와 함께 보이고, Mac의 LAena Host에도 유선 연결 상태가 나옵니다."),
+            .init(kind: .new, module: .tiger, text: "여러 폴더 공유: Mac의 LAena Host › 사진 공유에서 폴더를 여러 개 추가할 수 있습니다. 폴더마다 하위 폴더까지 모두 공유됩니다."),
+            .init(kind: .improved, module: .tiger, text: "왼쪽 목록이 공유 폴더별로 묶여 보이고 묶음마다 접고 펼 수 있습니다. 하위 폴더는 화살표로 펼쳐 바로 들어가고, 위쪽 버튼으로 한 번에 모두 접을 수 있어요."),
+            .init(kind: .improved, module: .tiger, text: "폴더 화면 위쪽의 '폴더' 카드도 접어 두고 사진만 볼 수 있습니다."),
+            .init(kind: .fixed, module: .discordAlt, text: "서버 채널 목록에 볼 권한이 없는 숨은 채널까지 보이던 문제를 고쳤습니다. 이제 공식 앱처럼 볼 수 있는 채널만 보입니다."),
+        ]),
         LAenaRelease(version: "1.4.6", date: "2026년 12월 5일", changes: [
             .init(kind: .new, module: .discordAlt, text: "여러 계정: 왼쪽 아래 계정 버튼에서 계정을 추가하고 바꿀 수 있습니다. 한 번에 한 계정으로 접속하고, 바꾸면 그 계정으로 다시 연결합니다."),
             .init(kind: .improved, module: .discordAlt, text: "열어 둔 채팅 탭과 내 상태는 계정마다 따로 기억합니다. 로그아웃하면 그 계정만 빠지고 다른 계정으로 바뀝니다."),

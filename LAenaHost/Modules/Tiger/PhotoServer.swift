@@ -1,10 +1,17 @@
 import Foundation
 
-/// HTTP 경로를 PhotoLibrary 동작에 연결합니다.
+/// HTTP 경로를 공유 폴더(SharedLibrary) 동작에 연결합니다.
 final class PhotoServer: @unchecked Sendable {
-    let library: PhotoLibrary
     let serviceName: String
     private let http = HTTPServer()
+    private let lock = NSLock()
+    private var _library: SharedLibrary
+
+    /// 공유 폴더를 바꿔도 서버(Bonjour)는 그대로 두고 내용만 바꿈
+    var library: SharedLibrary {
+        get { lock.withLock { _library } }
+        set { lock.withLock { _library = newValue } }
+    }
 
     var onStateChange: (@Sendable (HTTPServer.State) -> Void)? {
         get { http.onStateChange }
@@ -13,8 +20,8 @@ final class PhotoServer: @unchecked Sendable {
 
     var onRequest: (@Sendable (String) -> Void)?
 
-    init(root: URL, serviceName: String) {
-        library = PhotoLibrary(root: root)
+    init(roots: [URL], serviceName: String) {
+        _library = SharedLibrary(roots: roots)
         self.serviceName = serviceName
         http.handler = { [unowned self] request in
             self.route(request)
@@ -40,9 +47,11 @@ final class PhotoServer: @unchecked Sendable {
             return .text("Bad path", status: 400)
         }
 
+        let library = self.library
         switch endpoint {
         case "info", "":
-            return .json(TigerHostInfo(name: serviceName, rootName: library.rootName, version: TigerProtocol.version))
+            return .json(TigerHostInfo(name: serviceName, rootName: library.rootName,
+                                       version: TigerProtocol.version, roots: library.rootEntries))
 
         case "list":
             guard let listing = try? library.listing(path) else { return .notFound }

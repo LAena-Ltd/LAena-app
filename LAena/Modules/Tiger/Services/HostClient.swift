@@ -4,6 +4,14 @@ import Foundation
 struct HostClient: Hashable, Sendable {
     let baseURL: URL
     let name: String
+    /// 폴더를 하나만 공유하던 때의 공유 폴더 이름. 그때 가져온 사진도 '가져옴'으로 보이게 함
+    var legacyRoot: String? = nil
+
+    /// 예전(폴더 하나 공유) 경로: 맨 앞의 공유 폴더 이름을 뗀 것
+    func legacyPath(_ path: String) -> String? {
+        guard let legacyRoot, path.hasPrefix(legacyRoot + "/") else { return nil }
+        return String(path.dropFirst(legacyRoot.count + 1))
+    }
 
     static let session: URLSession = {
         let config = URLSessionConfiguration.default

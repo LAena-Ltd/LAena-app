@@ -110,6 +110,11 @@ struct DAGuild: Codable, Identifiable, Hashable {
     var channels: [DAChannel]?
     var emojis: [DAEmoji]?
     var unavailable: Bool?
+    var ownerId: String?
+    /// 역할과 권한 (보기 권한이 없는 채널을 거르는 데 씀)
+    var roles: [DARole]?
+    /// READY·GUILD_CREATE에 들어 있는 멤버 (내 역할만 꺼내고 비움)
+    var members: [DAGuildMember]?
 
     var displayName: String { name ?? "알 수 없는 서버" }
 
@@ -145,6 +150,8 @@ struct DAChannel: Codable, Identifiable, Hashable {
     var recipientIds: [String]?
     var lastMessageId: String?
     var icon: String?
+    /// 채널별 권한 덮어쓰기 (역할·멤버별 허용/거부)
+    var permissionOverwrites: [DAOverwrite]?
 
     enum Kind {
         case text, dm, voice, groupDM, category, announcement, stage, forum, thread, other
@@ -188,6 +195,147 @@ struct DAChannel: Codable, Identifiable, Hashable {
         if let name, !name.isEmpty { return name }
         let names = (recipients ?? []).map(\.displayName)
         return names.isEmpty ? "이름 없음" : names.joined(separator: ", ")
+    }
+}
+
+// MARK: - 권한 (보기 권한이 없는 채널 거르기)
+
+/// 권한 비트. 큰 수라 문자열로 옴 (예전 형식은 숫자). 64비트를 넘는 자리는 버림
+struct DAPermissionBits: Codable, Hashable {
+    var value: UInt64
+
+    init(_ value: UInt64) { self.value = value }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let s = try? c.decode(String.self) {
+            var v: UInt64 = 0
+            for ch in s.utf8 where (48...57).contains(ch) { v = v &* 10 &+ UInt64(ch - 48) }
+            value = v
+        } else {
+            value = (try? c.decode(UInt64.self)) ?? 0
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(String(value))
+    }
+}
+
+struct DARole: Codable, Hashable, Identifiable {
+    let id: String
+    var permissions: DAPermissionBits?
+}
+
+/// 채널 권한 덮어쓰기. type은 0 = 역할, 1 = 멤버 (예전 형식은 "role"/"member")
+struct DAOverwrite: Codable, Hashable {
+    var id: String
+    var isMember: Bool
+    var allow: UInt64
+    var deny: UInt64
+
+    private enum CodingKeys: String, CodingKey { case id, type, allow, deny }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(DAFlexibleID.self, forKey: .id).value
+        if let n = try? c.decode(Int.self, forKey: .type) {
+            isMember = n == 1
+        } else {
+            isMember = (try? c.decode(String.self, forKey: .type)) == "member"
+        }
+        allow = (try? c.decode(DAPermissionBits.self, forKey: .allow))?.value ?? 0
+        deny = (try? c.decode(DAPermissionBits.self, forKey: .deny))?.value ?? 0
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(isMember ? 1 : 0, forKey: .type)
+        try c.encode(String(allow), forKey: .allow)
+        try c.encode(String(deny), forKey: .deny)
+    }
+}
+
+/// 서버 멤버 중 권한 계산에 필요한 부분 (READY의 merged_members는 user 대신 user_id)
+struct DAGuildMember: Codable, Hashable {
+    var user: DAUser?
+    var userId: String?
+    var roles: [String]?
+
+    var id: String? { user?.id ?? userId }
+
+    private enum CodingKeys: String, CodingKey { case user, userId, roles }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        user = try? c.decode(DAUser.self, forKey: .user)
+        userId = try? c.decode(String.self, forKey: .userId)
+        roles = try? c.decode([String].self, forKey: .roles)
+    }
+}
+
+/// 공식 앱처럼 볼 권한(VIEW_CHANNEL)이 없는 채널은 목록에 넣지 않음
+enum DAPermissions {
+    static let administrator: UInt64 = 1 << 3
+    static let viewChannel: UInt64 = 1 << 10
+
+    /// 역할 정보가 없으면 거르지 않고 그대로 돌려줌
+    static func visible(_ channels: [DAChannel], in guild: DAGuild, userId: String, roles: [String]) -> [DAChannel] {
+        guard guild.ownerId != userId, let guildRoles = guild.roles,
+              let everyone = guildRoles.first(where: { $0.id == guild.id }) else { return channels }
+        let mine = Set(roles)
+        var base = everyone.permissions?.value ?? 0
+        for role in guildRoles where mine.contains(role.id) { base |= role.permissions?.value ?? 0 }
+        if base & administrator != 0 { return channels }
+
+        func canView(_ ch: DAChannel) -> Bool {
+            permissions(of: ch, base: base, guildId: guild.id, userId: userId, roles: mine) & viewChannel != 0
+        }
+
+        var shown = Set<String>()
+        for ch in channels where ch.kind != .category && ch.kind != .thread && canView(ch) {
+            shown.insert(ch.id)
+        }
+        // 스레드는 부모 채널을 따름
+        let known = Set(channels.map(\.id))
+        for ch in channels where ch.kind == .thread {
+            if let parent = ch.parentId, known.contains(parent) {
+                if shown.contains(parent) { shown.insert(ch.id) }
+            } else {
+                shown.insert(ch.id)
+            }
+        }
+        // 카테고리는 볼 수 있는 채널이 하나라도 들어 있거나 그 자체를 볼 수 있으면
+        let usedParents = Set(channels.filter { shown.contains($0.id) }.compactMap(\.parentId))
+        for ch in channels where ch.kind == .category && (usedParents.contains(ch.id) || canView(ch)) {
+            shown.insert(ch.id)
+        }
+        return channels.filter { shown.contains($0.id) }
+    }
+
+    /// 서버 권한에 채널 덮어쓰기를 @everyone → 역할 → 나 순서로 적용 (Discord 규칙)
+    static func permissions(of ch: DAChannel, base: UInt64, guildId: String, userId: String, roles: Set<String>) -> UInt64 {
+        var p = base
+        let overwrites = ch.permissionOverwrites ?? []
+        if let everyone = overwrites.first(where: { !$0.isMember && $0.id == guildId }) {
+            p &= ~everyone.deny
+            p |= everyone.allow
+        }
+        var allow: UInt64 = 0
+        var deny: UInt64 = 0
+        for o in overwrites where !o.isMember && o.id != guildId && roles.contains(o.id) {
+            allow |= o.allow
+            deny |= o.deny
+        }
+        p &= ~deny
+        p |= allow
+        if let member = overwrites.first(where: { $0.isMember && $0.id == userId }) {
+            p &= ~member.deny
+            p |= member.allow
+        }
+        return p
     }
 }
 
@@ -427,6 +575,8 @@ struct DAReady: Decodable {
     var readState: DAEntries<DAReadState>?
     var userGuildSettings: DAEntries<DAGuildSettings>?
     var guilds: [DAGuild]?
+    /// 중복을 줄인 형식: 서버별 멤버 목록 (guilds와 같은 순서)
+    var mergedMembers: [[DAGuildMember]]?
     var privateChannels: [DAChannel]?
     var relationships: [DARelationship]?
     var presences: [DAPresence]?
@@ -504,6 +654,27 @@ struct DATypingEvent: Decodable {
     var channelId: String
     var userId: String
     var member: Member?
+}
+
+struct DAChannelDelete: Decodable {
+    var id: String
+    var guildId: String?
+}
+
+struct DAMemberUpdate: Decodable {
+    var guildId: String
+    var user: DAUser?
+    var roles: [String]?
+}
+
+struct DARoleEvent: Decodable {
+    var guildId: String
+    var role: DARole
+}
+
+struct DARoleDelete: Decodable {
+    var guildId: String
+    var roleId: String
 }
 
 struct DAMessageAck: Decodable {

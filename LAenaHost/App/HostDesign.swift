@@ -130,7 +130,7 @@ struct HostStatusLine: View {
 
 extension HostServer {
     var summaryText: String {
-        if let device = connectedDevice { return "\(device) 연결됨" }
+        if let device = connectedDevice { return connectedViaWire ? "\(device) 연결됨 · USB" : "\(device) 연결됨" }
         switch listenerState {
         case .listening: return "iPad 연결 대기 중"
         case .failed(let message): return "오류: \(message)"
@@ -153,7 +153,12 @@ extension TigerHostController {
         switch status {
         case .stopped: "공유 꺼짐"
         case .starting: "시작하는 중…"
-        case .running: "'\(rootURL.lastPathComponent)' 공유 중"
+        case .running:
+            switch availableRoots.count {
+            case 0: "공유할 폴더 없음"
+            case 1: "'\(availableRoots[0].lastPathComponent)' 공유 중"
+            default: "폴더 \(availableRoots.count)개 공유 중"
+            }
         case .failed(let message): "오류: \(message)"
         }
     }

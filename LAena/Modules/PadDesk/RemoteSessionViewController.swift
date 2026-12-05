@@ -1,12 +1,21 @@
 import UIKit
+import Combine
 import AVFoundation
 import Network
 
 struct ConnectTarget: Hashable, Identifiable {
     let name: String
     let endpoint: NWEndpoint
+    /// USB 케이블로만 보이는 Mac (Wi‑Fi에서는 안 보임)
+    var isWiredOnly = false
     var id: String { name }
     var keychainAccount: String { "client:\(name)" }
+
+    /// USB 케이블로만 이어진 Mac (주소는 쓰지 않음)
+    static func wired(_ name: String) -> ConnectTarget {
+        ConnectTarget(name: name, endpoint: .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: PadDeskWired.port)!),
+                      isWiredOnly: true)
+    }
 }
 
 /// 네트워크 스레드에서 프레임 수/바이트를 세는 카운터
@@ -68,6 +77,7 @@ final class RemoteSessionViewController: UIViewController {
     var reconnectAttempts = 0
     var reconnectOnForeground = false
     var closing = false
+    private var wiredWatch: AnyCancellable?
 
     init(target: ConnectTarget, password: String) {
         self.target = target
@@ -96,6 +106,11 @@ final class RemoteSessionViewController: UIViewController {
                            name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(appWillEnterForeground),
                            name: UIApplication.willEnterForegroundNotification, object: nil)
+
+        // Wi‑Fi로 보는 중에 USB 케이블을 꽂으면 유선으로 바꿈
+        wiredWatch = PadDeskWiredLink.shared.$hostName
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] name in self?.wiredBecameAvailable(name) }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -223,7 +238,21 @@ final class RemoteSessionViewController: UIViewController {
     func connect() {
         closing = false
         isConnected = false
-        overlay.show(title: "\(target.name)에 연결하는 중…", spinner: true,
+        // USB 케이블로 이어져 있으면 유선이 먼저
+        let wired = PadDeskWiredLink.shared.take(for: target.name)
+        if wired == nil && target.isWiredOnly {
+            overlay.show(title: "USB 케이블 연결이 끊겼습니다",
+                         message: "케이블을 다시 꽂거나, 같은 Wi‑Fi에서 Mac을 다시 고르세요.",
+                         spinner: false,
+                         primary: ("다시 시도", { [weak self] in
+                             self?.reconnectAttempts = 0
+                             self?.connect()
+                         }),
+                         secondary: ("닫기", { [weak self] in self?.close() }))
+            return
+        }
+        overlay.show(title: wired != nil ? "\(target.name)에 USB로 연결하는 중…" : "\(target.name)에 연결하는 중…",
+                     spinner: true,
                      secondary: ("취소", { [weak self] in self?.close() }))
 
         let pixel = currentPixelSize()
@@ -247,7 +276,23 @@ final class RemoteSessionViewController: UIViewController {
         conn.onAudio = { chunk in player.enqueue(chunk) }
         conn.autoRemoteQuality = settings.autoRemoteQuality
         conn.onEvent = { [weak self] event in self?.handle(event) }
-        conn.connect(endpoint: target.endpoint, password: password, hello: hello)
+        if let wired {
+            conn.connect(wired: wired, password: password, hello: hello)
+        } else {
+            conn.connect(endpoint: target.endpoint, password: password, hello: hello)
+        }
+    }
+
+    /// USB 대기 연결이 생겼을 때: Wi‑Fi로 보는 중이면 유선으로 다시 연결
+    private func wiredBecameAvailable(_ name: String?) {
+        guard let name, name == target.name, isConnected, !connection.isWired, !closing else { return }
+        connection.send(.releaseAllKeys)
+        pointer.cancelAll()
+        audioPlayer.stop()
+        tickTimer?.invalidate()
+        tickTimer = nil
+        reconnectAttempts = 0
+        connect()
     }
 
     private func handle(_ event: RemoteConnection.Event) {
@@ -265,6 +310,8 @@ final class RemoteSessionViewController: UIViewController {
             keyboardView.becomeFirstResponder()
             if let notice = info.notice {
                 showToast(notice)
+            } else if connection.isWired {
+                showToast("USB 케이블로 연결됨 — 유선이 Wi‑Fi보다 먼저 쓰입니다")
             } else if remote && settings.autoRemoteQuality {
                 showToast("밖에서 접속 중 — 끊김을 줄이도록 화질을 낮췄습니다")
             }

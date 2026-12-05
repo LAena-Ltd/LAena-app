@@ -28,7 +28,13 @@ final class DiscordAltClient {
 
     private(set) var me: DAUser?
     private(set) var guilds: [DAGuild] = []
+    /// 서버별 채널 중 볼 수 있는 것만 (권한이 없는 숨은 채널은 뺌)
     private(set) var channelsByGuild: [String: [DAChannel]] = [:]
+    /// 서버별 전체 채널 (권한으로 거르기 전)
+    private var allChannels: [String: [DAChannel]] = [:]
+    /// 서버별 내 역할. 모르는 서버는 거르지 않고 다 보여 줌
+    private var myRoles: [String: [String]] = [:]
+    private var memberRequests: Set<String> = []
     private(set) var privateChannels: [DAChannel] = []
     private(set) var relationships: [DARelationship] = []
     private(set) var presences: [String: DAPresence] = [:]
@@ -179,6 +185,9 @@ final class DiscordAltClient {
         me = nil
         guilds = []
         channelsByGuild = [:]
+        allChannels = [:]
+        myRoles = [:]
+        memberRequests = []
         privateChannels = []
         relationships = []
         presences = [:]
@@ -247,9 +256,17 @@ final class DiscordAltClient {
             for u in ready.users ?? [] { users[u.id] = u }
             for r in ready.relationships ?? [] { if let u = r.user { users[u.id] = u } }
             for c in ready.privateChannels ?? [] { for u in c.recipients ?? [] { users[u.id] = u } }
-            guilds = (ready.guilds ?? []).filter { $0.unavailable != true }
+            let readyGuilds = ready.guilds ?? []
+            myRoles = [:]
+            memberRequests = []
+            for (i, g) in readyGuilds.enumerated() {
+                let merged = ready.mergedMembers.flatMap { $0.indices.contains(i) ? $0[i] : nil } ?? []
+                rememberMyRoles(guild: g.id, from: (g.members ?? []) + merged)
+            }
+            guilds = readyGuilds.filter { $0.unavailable != true }.map(trimmed)
             channelsByGuild = [:]
-            for g in guilds { if let ch = g.channels { channelsByGuild[g.id] = ch } }
+            allChannels = [:]
+            for g in guilds { if let ch = g.channels { setChannels(ch, guild: g.id) } }
             privateChannels = (ready.privateChannels ?? []).map(filled)
             sortPrivateChannels()
             relationships = (ready.relationships ?? []).map(filled)
@@ -274,9 +291,11 @@ final class DiscordAltClient {
         case .readySupplemental(let sup):
             for p in sup.mergedPresences?.friends ?? [] { if let id = p.id { presences[id] = p } }
 
-        case .guildCreate(let guild):
+        case .guildCreate(let incoming):
+            rememberMyRoles(guild: incoming.id, from: incoming.members ?? [])
+            let guild = trimmed(incoming)
             if let i = guilds.firstIndex(where: { $0.id == guild.id }) { guilds[i] = guild } else { guilds.append(guild) }
-            if let ch = guild.channels { channelsByGuild[guild.id] = ch }
+            if let ch = guild.channels { setChannels(ch, guild: guild.id) }
 
         case .messageCreate(let m):
             received(m)
@@ -312,8 +331,55 @@ final class DiscordAltClient {
             if ch.guildId == nil {
                 if !privateChannels.contains(where: { $0.id == ch.id }) { privateChannels.insert(ch, at: 0) }
             } else if let gid = ch.guildId {
-                channelsByGuild[gid, default: []].append(ch)
+                allChannels[gid, default: []].append(ch)
+                applyVisibility(guild: gid)
             }
+
+        case .channelUpdate(let incoming):
+            let ch = filled(incoming)
+            if let gid = ch.guildId {
+                var list = allChannels[gid] ?? []
+                if let i = list.firstIndex(where: { $0.id == ch.id }) {
+                    var updated = ch
+                    updated.lastMessageId = newer(ch.lastMessageId, list[i].lastMessageId)
+                    list[i] = updated
+                } else {
+                    list.append(ch)
+                }
+                allChannels[gid] = list
+                applyVisibility(guild: gid)
+            } else if let i = privateChannels.firstIndex(where: { $0.id == ch.id }) {
+                var updated = ch
+                updated.lastMessageId = newer(ch.lastMessageId, privateChannels[i].lastMessageId)
+                if updated.recipients == nil { updated.recipients = privateChannels[i].recipients }
+                privateChannels[i] = updated
+            }
+
+        case .channelDelete(let d):
+            if let gid = d.guildId {
+                allChannels[gid]?.removeAll { $0.id == d.id }
+                applyVisibility(guild: gid)
+            } else {
+                privateChannels.removeAll { $0.id == d.id }
+            }
+
+        case .memberUpdate(let e):
+            // 내 역할이 바뀌면 볼 수 있는 채널도 바뀜
+            guard let me, e.user?.id == me.id, let roles = e.roles else { return }
+            myRoles[e.guildId] = roles
+            applyVisibility(guild: e.guildId)
+
+        case .roleUpdate(let e):
+            guard let gi = guilds.firstIndex(where: { $0.id == e.guildId }) else { return }
+            var roles = guilds[gi].roles ?? []
+            if let i = roles.firstIndex(where: { $0.id == e.role.id }) { roles[i] = e.role } else { roles.append(e.role) }
+            guilds[gi].roles = roles
+            applyVisibility(guild: e.guildId)
+
+        case .roleDelete(let e):
+            guard let gi = guilds.firstIndex(where: { $0.id == e.guildId }) else { return }
+            guilds[gi].roles?.removeAll { $0.id == e.roleId }
+            applyVisibility(guild: e.guildId)
 
         case .reactionAdd(let e):
             applyReaction(channel: e.channelId, message: e.messageId, emoji: e.emoji, isMe: e.userId == me?.id, add: true)
@@ -391,6 +457,7 @@ final class DiscordAltClient {
     private func setLastMessage(_ id: String, channel cid: String, guild gid: String?) {
         if let gid, let i = channelsByGuild[gid]?.firstIndex(where: { $0.id == cid }) {
             channelsByGuild[gid]?[i].lastMessageId = id
+            if let j = allChannels[gid]?.firstIndex(where: { $0.id == cid }) { allChannels[gid]?[j].lastMessageId = id }
         } else if let i = privateChannels.firstIndex(where: { $0.id == cid }) {
             privateChannels[i].lastMessageId = id
             sortPrivateChannels()
@@ -514,12 +581,54 @@ final class DiscordAltClient {
 
     // MARK: 메시지
 
-    /// READY에 채널이 안 들어 있으면 REST로 가져옴
+    /// READY에 채널이 안 들어 있으면 REST로 가져옴. 내 역할을 모르면 그것도 가져와서 숨은 채널을 거름
     func loadChannelsIfNeeded(guild id: String) async {
-        guard channelsByGuild[id] == nil, let rest else { return }
-        if let list: [DAChannel] = try? await rest.get("/guilds/\(id)/channels") {
-            channelsByGuild[id] = list
+        guard let rest else { return }
+        if channelsByGuild[id] == nil, let list: [DAChannel] = try? await rest.get("/guilds/\(id)/channels") {
+            setChannels(list, guild: id)
         }
+        guard myRoles[id] == nil, let me, !memberRequests.contains(id) else { return }
+        memberRequests.insert(id)
+        var member = try? await rest.get("/users/@me/guilds/\(id)/member") as DAGuildMember
+        if member?.roles == nil { member = try? await rest.get("/guilds/\(id)/members/\(me.id)") as DAGuildMember }
+        guard let roles = member?.roles, self.me?.id == me.id else { return }
+        myRoles[id] = roles
+        applyVisibility(guild: id)
+    }
+
+    // MARK: 권한
+
+    private func setChannels(_ list: [DAChannel], guild gid: String) {
+        allChannels[gid] = list
+        applyVisibility(guild: gid)
+    }
+
+    /// 볼 권한이 없는 채널은 목록에서 뺌 (내 역할을 아직 모르면 거르지 않음)
+    private func applyVisibility(guild gid: String) {
+        let list = allChannels[gid] ?? []
+        guard let me, let g = guild(gid), let roles = myRoles[gid] else {
+            channelsByGuild[gid] = list
+            return
+        }
+        channelsByGuild[gid] = DAPermissions.visible(list, in: g, userId: me.id, roles: roles)
+    }
+
+    private func rememberMyRoles(guild gid: String, from members: [DAGuildMember]) {
+        guard let myId = me?.id, let roles = members.first(where: { $0.id == myId })?.roles else { return }
+        myRoles[gid] = roles
+    }
+
+    /// 멤버 목록은 내 역할만 꺼내 쓰고 버림 (메모리)
+    private func trimmed(_ guild: DAGuild) -> DAGuild {
+        var g = guild
+        g.members = nil
+        return g
+    }
+
+    private func newer(_ a: String?, _ b: String?) -> String? {
+        guard let a, let av = UInt64(a) else { return b }
+        guard let b, let bv = UInt64(b) else { return a }
+        return av >= bv ? a : b
     }
 
     /// 처음 열 때는 최신 50개, `older`면 그 이전 50개

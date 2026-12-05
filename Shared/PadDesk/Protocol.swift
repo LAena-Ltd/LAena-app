@@ -9,6 +9,34 @@ enum PadDeskProtocol {
     static let maxPayloadSize = 32 * 1024 * 1024
 }
 
+/// USB 케이블 유선 연결.
+/// Mac의 LAena Host가 usbmuxd를 거쳐 iPad 안 LAena의 루프백 포트로 들어와 대기 연결을 열고
+/// 인사말(`hello`)로 자기 이름을 알립니다. iPad가 그 Mac에 연결할 때 시작 신호(`go`) 1바이트를 보내면,
+/// 그때부터 Mac은 이 연결을 자기 PadDesk 서버(루프백)에 그대로 이어 줍니다.
+/// 인증·암호화는 Wi‑Fi 연결과 똑같이 PadDesk 프로토콜이 처리합니다.
+enum PadDeskWired {
+    /// iPad 안 LAena가 루프백에서 기다리는 포트
+    static let port: UInt16 = 50507
+    static let magic: [UInt8] = Array("LAWR".utf8)
+    static let version: UInt8 = 1
+    /// [magic 4][version 1][이름 길이 u16 big-endian]
+    static let helloHeaderSize = 7
+    /// iPad → Mac: 이 연결로 PadDesk를 시작
+    static let go: UInt8 = 1
+
+    static func hello(name: String) -> Data {
+        let bytes = Array(name.utf8.prefix(1024))
+        return Data(magic + [version, UInt8(bytes.count >> 8), UInt8(bytes.count & 0xFF)] + bytes)
+    }
+
+    /// 인사말 머리 → 이름 길이 (형식이 다르면 nil)
+    static func nameLength(fromHeader header: Data) -> Int? {
+        let b = [UInt8](header)
+        guard b.count == helloHeaderSize, Array(b[0..<4]) == magic, b[4] == version else { return nil }
+        return Int(b[5]) << 8 | Int(b[6])
+    }
+}
+
 // MARK: - 설정 / 핸드셰이크 구조체
 
 /// Mac 화면을 iPad에 어떻게 맞출지

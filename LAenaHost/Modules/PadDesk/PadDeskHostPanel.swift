@@ -20,6 +20,7 @@ struct PadDeskHostPanel: View {
             header
             Divider()
             connectionSection
+            wiredSection
             Divider()
             passwordSection
             Divider()
@@ -50,6 +51,34 @@ struct PadDeskHostPanel: View {
 
     // MARK: - 섹션
 
+    /// USB 케이블 유선 연결
+    private var wiredSection: some View {
+        let wired = server.wired
+        let text: String
+        let color: Color
+        if wired.active > 0 {
+            text = "USB 케이블로 화면을 보내는 중"
+            color = .green
+        } else if wired.waiting > 0 {
+            text = "USB 케이블로 iPad와 이어짐 · iPad에서 연결하면 Wi‑Fi보다 유선을 먼저 씁니다"
+            color = .green
+        } else if wired.devices > 0 {
+            text = "USB로 기기가 연결됨 · iPad에서 LAena를 열면 유선으로 이어집니다"
+            color = .orange
+        } else {
+            text = "USB 케이블로 iPad를 연결하면 Wi‑Fi 대신 유선으로 더 빠르게 연결합니다"
+            color = .secondary
+        }
+        return Label {
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(wired.devices > 0 ? .primary : .secondary)
+        } icon: {
+            Image(systemName: "cable.connector")
+                .foregroundStyle(color)
+        }
+    }
+
     private var header: some View {
         HStack(spacing: 14) {
             HostModuleBadge(module: .padDesk, size: 48)
@@ -66,7 +95,7 @@ struct PadDeskHostPanel: View {
     private var connectionSection: some View {
         if let device = server.connectedDevice {
             VStack(alignment: .leading, spacing: 4) {
-                Label("\(device) 연결됨", systemImage: "circle.fill")
+                Label(server.connectedViaWire ? "\(device) 연결됨 · USB 유선" : "\(device) 연결됨", systemImage: "circle.fill")
                     .labelStyle(StatusLabelStyle(color: .green))
                     .font(.subheadline.weight(.semibold))
                 if let s = server.status {

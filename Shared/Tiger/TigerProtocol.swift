@@ -3,11 +3,14 @@ import Foundation
 /// Mac(Host)과 iPad 앱이 같이 쓰는 통신 규약.
 ///
 /// Host는 같은 네트워크에 `_tigerconnect._tcp` Bonjour 서비스로 자신을 알리고,
-/// 아래 HTTP 경로로 응답합니다. 경로 값은 모두 공유 폴더 기준 상대 경로이며
-/// URL에 안전하게 넣기 위해 base64url 토큰(`PathToken`)으로 인코딩합니다.
+/// 아래 HTTP 경로로 응답합니다. 경로 값은 URL에 안전하게 넣기 위해 base64url 토큰(`PathToken`)으로 인코딩합니다.
+///
+/// 버전 2부터 폴더를 여러 개 공유할 수 있어서, 경로의 맨 앞 칸이 공유 폴더 이름입니다
+/// (예: `사진/2024/여행`). 빈 경로는 공유 폴더 목록이고, `TigerHostInfo.roots`에도 같은 목록이 옵니다.
+/// 버전 1 Host는 `roots`가 없고 빈 경로가 곧 공유 폴더 하나입니다.
 ///
 ///   GET /info                  → TigerHostInfo
-///   GET /list/<token>          → FolderListing   (빈 토큰 = 공유 폴더 루트)
+///   GET /list/<token>          → FolderListing   (빈 토큰 = 공유 폴더 목록)
 ///   GET /thumb/<token>?s=512   → JPEG 썸네일
 ///   GET /preview/<token>?s=2732 → JPEG 미리보기 (s=0이면 원본 해상도로 변환)
 ///   GET /meta/<token>          → PhotoMeta (EXIF)
@@ -15,13 +18,15 @@ import Foundation
 enum TigerProtocol {
     static let serviceType = "_tigerconnect._tcp"
     static let defaultPort: UInt16 = 52790
-    static let version = 1
+    static let version = 2
 }
 
 struct TigerHostInfo: Codable, Hashable, Sendable {
     var name: String
     var rootName: String
     var version: Int
+    /// 공유 폴더들 (버전 2부터)
+    var roots: [FolderEntry]?
 }
 
 struct FolderEntry: Codable, Hashable, Identifiable, Sendable {
@@ -29,6 +34,8 @@ struct FolderEntry: Codable, Hashable, Identifiable, Sendable {
     var path: String
     var photoCount: Int
     var cover: String?
+    /// 바로 아래 하위 폴더 수 (버전 2부터, iPad 목록에서 펼치기 표시용)
+    var folderCount: Int?
 
     var id: String { path }
 }

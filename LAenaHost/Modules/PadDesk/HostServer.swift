@@ -35,6 +35,14 @@ final class HostServer: ObservableObject, ClientSessionDelegate {
     }
     private let sleepGuard = SleepGuard()
 
+    /// USB 케이블 유선 연결 상태
+    @Published private(set) var wired = WiredBridge.Summary()
+    /// 지금 연결된 iPad가 USB 케이블로 들어왔는지
+    @Published private(set) var connectedViaWire = false
+    private let wiredBridge = WiredBridge(name: HostInfo.computerName)
+    /// 유선 다리를 거쳐 들어온(루프백) 세션
+    private var wiredSessions: Set<ObjectIdentifier> = []
+
     private static let passwordAccount = "host-password"
     private let log = Logger(subsystem: "PadDesk", category: "Server")
     private let listenerQueue = DispatchQueue(label: "paddesk.listener")
@@ -75,6 +83,8 @@ final class HostServer: ObservableObject, ClientSessionDelegate {
         guard listener == nil else { return }
         listenerState = .starting
         startListener(port: PadDeskProtocol.defaultPort)
+        wiredBridge.onChange = { [weak self] summary in self?.wired = summary }
+        wiredBridge.start()
     }
 
     func restart() {
@@ -92,6 +102,7 @@ final class HostServer: ObservableObject, ClientSessionDelegate {
 
     /// 앱 종료 시 디스플레이 원상 복구
     func shutdown() {
+        wiredBridge.stop()
         displayTeardownTask?.cancel()
         listener?.cancel()
         listener = nil
@@ -135,6 +146,7 @@ final class HostServer: ObservableObject, ClientSessionDelegate {
         switch state {
         case .ready:
             listenerState = .listening(port: l.port?.rawValue ?? 0)
+            wiredBridge.setHostPort(l.port?.rawValue ?? 0)
             log.info("listening on \(l.port?.rawValue ?? 0)")
         case .failed(let error):
             l.cancel()
@@ -166,6 +178,7 @@ final class HostServer: ObservableObject, ClientSessionDelegate {
         let session = ClientSession(connection: connection, virtualDisplay: virtualDisplay,
                                     syncClipboard: syncClipboard, password: password)
         session.delegate = self
+        if Self.isLoopback(connection.endpoint) { wiredSessions.insert(ObjectIdentifier(session)) }
         pendingSessions.append(session)
         if pendingSessions.count > 4 {
             pendingSessions.removeFirst().stop()
@@ -184,7 +197,18 @@ final class HostServer: ObservableObject, ClientSessionDelegate {
         }
         activeSession = session
         connectedDevice = deviceName
+        connectedViaWire = wiredSessions.contains(ObjectIdentifier(session))
         updateSleepGuard()
+    }
+
+    /// 유선 다리는 이 Mac 안(루프백)에서 접속함
+    private static func isLoopback(_ endpoint: NWEndpoint) -> Bool {
+        guard case let .hostPort(host, _) = endpoint else { return false }
+        switch host {
+        case .ipv4(let address): return address.isLoopback
+        case .ipv6(let address): return address.isLoopback || address.asIPv4?.isLoopback == true
+        default: return false
+        }
     }
 
     func session(_ session: ClientSession, didUpdate status: SessionStatus) {
@@ -194,9 +218,11 @@ final class HostServer: ObservableObject, ClientSessionDelegate {
 
     func sessionDidEnd(_ session: ClientSession) {
         pendingSessions.removeAll { $0 === session }
+        wiredSessions.remove(ObjectIdentifier(session))
         guard session === activeSession else { return }
         activeSession = nil
         connectedDevice = nil
+        connectedViaWire = false
         status = nil
         updateSleepGuard()
         displayTeardownTask?.cancel()
