@@ -6,6 +6,7 @@ struct GallerySettingsView: View {
     @Environment(GalleryCaptionClient.self) private var caption
     @Environment(GalleryArchive.self) private var archive
     @Environment(TigerHostBrowser.self) private var tiger
+    @Environment(GalleryLock.self) private var lock
     @Environment(\.dismiss) private var dismiss
     @AppStorage("gallery.blurSensitive") private var blurSensitive = false
 
@@ -62,6 +63,35 @@ struct GallerySettingsView: View {
                     Text("분석함 (이 iPad)")
                 } footer: {
                     Text("AI 코멘트를 받은 그림을 코멘트와 함께 이 iPad에 보관합니다. 갤러리 위쪽 '분석함'에서 인터넷이나 Mac 없이 다시 볼 수 있어요. 원본 화질을 끄면 사이트의 큰 미리보기(보통 1~2MB 이하)로 저장합니다.")
+                }
+
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { lock.isEnabled },
+                        set: { on in
+                            if on { Task { await lock.turnOn() } } else { lock.turnOff() }
+                        })) {
+                        Label("\(lock.method.title)로 잠그기", systemImage: lock.method.symbol)
+                    }
+                    .disabled(lock.isAuthenticating)
+                    if lock.isEnabled {
+                        Toggle("다른 탭으로 옮기면 바로 잠그기", isOn: Bindable(lock).lockOnLeave)
+                        Button("지금 잠그기") {
+                            dismiss()
+                            lock.lock()
+                        }
+                    }
+                    if let error = lock.lastError {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text("잠금")
+                } footer: {
+                    Text(lock.isAvailable
+                         ? "갤러리에 들어갈 때 \(lock.method.title)를 묻고, 안 되면 기기 암호로 엽니다. LAena를 나가면 다시 잠기고, 앱 전환 화면에서도 그림을 가립니다. 분석 대기열은 잠겨 있어도 계속 돌아갑니다."
+                         : "이 기기에 암호가 설정돼 있지 않아 잠금을 쓸 수 없습니다. 설정 앱 › Face ID 및 암호에서 암호를 먼저 켜 주세요.")
                 }
 
                 Section("보기") {

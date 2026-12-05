@@ -21,6 +21,10 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.4.5", date: "2026년 12월 5일", changes: [
+            .init(kind: .new, module: .gallery, text: "갤러리 잠금: 갤러리 설정 › 잠금을 켜면 갤러리에 들어갈 때 Face ID(Touch ID)를 묻고, 안 되면 기기 암호로 엽니다."),
+            .init(kind: .new, module: .gallery, text: "LAena를 나가거나 다른 탭으로 옮기면 다시 잠기고, 앱 전환 화면에서도 그림을 가립니다. 잠겨 있어도 분석 대기열은 계속 돌아갑니다."),
+        ]),
         LAenaRelease(version: "1.4.4", date: "2026년 12월 5일", changes: [
             .init(kind: .new, module: .gallery, text: "분석 대기열: 그림을 길게 누르거나 그림 화면에서 '대기열에 넣고 다른 그림 보기'를 누르면, 다른 그림을 보는 동안 Mac이 차례로 분석해 분석함에 저장합니다."),
             .init(kind: .new, module: .gallery, text: "위쪽 트레이 버튼에서 대기열 상태(기다림·분석 중·저장됨·실패)를 보고 빼거나 다시 시도할 수 있어요. Mac이 쉬는 중이면 기다렸다가 알아서 다시 합니다."),

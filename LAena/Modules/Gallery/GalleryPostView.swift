@@ -59,6 +59,7 @@ struct GalleryPostView: View {
         }
         .fullScreenCover(item: $viewer) { item in
             DAImageViewer(item: item)
+                .galleryLockCover()
         }
     }
 

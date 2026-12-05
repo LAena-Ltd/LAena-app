@@ -23,6 +23,7 @@ struct LAenaApp: App {
     @State private var galleryArchive: GalleryArchive
     @State private var galleryCaption: GalleryCaptionClient
     @State private var galleryQueue: GalleryQueue
+    @State private var galleryLock = GalleryLock()
 
     init() {
         let taste = GalleryTaste()
@@ -49,6 +50,7 @@ struct LAenaApp: App {
                 .environment(galleryCaption)
                 .environment(galleryArchive)
                 .environment(galleryQueue)
+                .environment(galleryLock)
                 .preferredColorScheme(appearance.colorScheme)
         }
     }

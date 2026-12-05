@@ -5,6 +5,8 @@ import SwiftUI
 struct LAenaRootView: View {
     @Environment(LAenaRouter.self) private var router
     @Environment(DiscordAltClient.self) private var discordAlt
+    @Environment(GalleryLock.self) private var galleryLock
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(LAenaChangelog.seenKey) private var seenVersion = ""
     @State private var showWhatsNew = false
 
@@ -31,6 +33,7 @@ struct LAenaRootView: View {
 
             Tab(LAenaModule.gallery.name, systemImage: LAenaModule.gallery.symbol, value: LAenaTab.gallery) {
                 GalleryRootView()
+                    .galleryLockCover()
             }
 
             Tab("설정", systemImage: "gearshape", value: LAenaTab.settings) {
@@ -45,6 +48,14 @@ struct LAenaRootView: View {
         .onChange(of: discordAlt.requestedChannel) { _, id in
             // 디스코드 알림을 누르면 Discord Alt 탭으로
             if id != nil { router.tab = .discordAlt }
+        }
+        .onChange(of: router.tab) { old, _ in
+            // 갤러리에서 다른 탭으로 옮기면 다시 잠금 (설정에서 끌 수 있음)
+            if old == .gallery, galleryLock.lockOnLeave { galleryLock.lock() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // 홈으로 나가거나 화면이 꺼지면 갤러리 잠금
+            if phase == .background { galleryLock.lock() }
         }
         .onAppear {
             if LAenaChangelog.shouldShow(seen: seenVersion) { showWhatsNew = true }

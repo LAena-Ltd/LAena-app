@@ -68,9 +68,11 @@ struct GalleryRootView: View {
             .toolbar { toolbar }
             .sheet(isPresented: $showQueue) {
                 GalleryQueueView()
+                    .galleryLockCover()
             }
             .sheet(isPresented: $showSettings) {
                 GallerySettingsView()
+                    .galleryLockCover()
             }
         }
         .task(id: LoadKey(feed: store.feed, source: store.source, rating: store.rating,
