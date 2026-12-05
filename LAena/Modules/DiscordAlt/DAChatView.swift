@@ -11,6 +11,8 @@ struct DAChatView: View {
     @State private var loading = false
     @State private var loadingOlder = false
     @State private var problem: String?
+    /// 처음 불러오기에 실패했을 때 (목록이 비어 있을 때만 화면에 보임)
+    @State private var loadFailed: String?
     @State private var profileUser: DAUser?
     @FocusState private var inputFocused: Bool
 
@@ -54,24 +56,47 @@ struct DAChatView: View {
         }
         .safeAreaInset(edge: .bottom) { composer }
         .overlay {
-            if loading && list.isEmpty { ProgressView() }
+            if list.isEmpty {
+                if loading {
+                    ProgressView()
+                } else if let loadFailed {
+                    ContentUnavailableView {
+                        Label("대화를 불러오지 못했습니다", systemImage: "exclamationmark.bubble")
+                    } description: {
+                        Text(loadFailed)
+                    } actions: {
+                        Button("다시 불러오기") { Task { await load() } }
+                            .buttonStyle(.borderedProminent)
+                            .tint(DAStyle.accent)
+                    }
+                }
+            }
         }
         .navigationTitle(channel.map { $0.kind == .text || $0.kind == .announcement ? "# \($0.title)" : $0.title } ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             client.activeChannel = channelId
             if list.isEmpty {
-                loading = true
-                do { try await client.loadMessages(channel: channelId) } catch { problem = error.localizedDescription }
-                loading = false
+                await load()
+            } else {
+                // 다시 들어왔을 때: 자리를 비운 사이 온 메시지까지 채움 (예전에는 들고 있던 목록만 보여서 빠졌음)
+                try? await client.refreshMessages(channel: channelId)
             }
             client.ack(channel: channelId)
+        }
+        .onChange(of: client.status) { _, status in
+            // 앱을 켜자마자 네트워크가 안 돼서 못 불러왔으면 연결되는 대로 다시
+            if status == .connected, list.isEmpty, !loading { Task { await load() } }
         }
         .onDisappear {
             if client.activeChannel == channelId { client.activeChannel = nil }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { client.ack(channel: channelId) }
+            guard phase == .active else { return }
+            Task {
+                try? await client.refreshMessages(channel: channelId)
+                client.ack(channel: channelId)
+            }
         }
         .onChange(of: draft) { _, text in
             if editing == nil, !text.isEmpty { client.sendTyping(channel: channelId) }
@@ -100,6 +125,14 @@ struct DAChatView: View {
         } message: {
             Text(problem ?? "")
         }
+    }
+
+    private func load() async {
+        guard !loading else { return }
+        loading = true
+        loadFailed = nil
+        do { try await client.loadMessages(channel: channelId) } catch { loadFailed = error.localizedDescription }
+        loading = false
     }
 
     // MARK: 메시지 동작

@@ -21,6 +21,12 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.4.6", date: "2026년 12월 5일", changes: [
+            .init(kind: .new, module: .discordAlt, text: "여러 계정: 왼쪽 아래 계정 버튼에서 계정을 추가하고 바꿀 수 있습니다. 한 번에 한 계정으로 접속하고, 바꾸면 그 계정으로 다시 연결합니다."),
+            .init(kind: .improved, module: .discordAlt, text: "열어 둔 채팅 탭과 내 상태는 계정마다 따로 기억합니다. 로그아웃하면 그 계정만 빠지고 다른 계정으로 바뀝니다."),
+            .init(kind: .fixed, module: .discordAlt, text: "채팅에 다시 들어오거나 앱으로 돌아왔을 때, 자리를 비운 사이 온 대화가 안 보이던 문제를 고쳤습니다. 들어올 때마다 최신 대화를 다시 받아 합칩니다."),
+            .init(kind: .fixed, module: .discordAlt, text: "메시지 하나를 읽지 못하면 대화 전체가 비어 보이던 문제를 고쳤습니다. 불러오기에 실패하면 '다시 불러오기' 버튼이 나옵니다."),
+        ]),
         LAenaRelease(version: "1.4.5", date: "2026년 12월 5일", changes: [
             .init(kind: .new, module: .gallery, text: "갤러리 잠금: 갤러리 설정 › 잠금을 켜면 갤러리에 들어갈 때 Face ID(Touch ID)를 묻고, 안 되면 기기 암호로 엽니다."),
             .init(kind: .new, module: .gallery, text: "LAena를 나가거나 다른 탭으로 옮기면 다시 잠기고, 앱 전환 화면에서도 그림을 가립니다. 잠겨 있어도 분석 대기열은 계속 돌아갑니다."),

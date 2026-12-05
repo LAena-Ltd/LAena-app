@@ -10,7 +10,9 @@ struct DiscordAltRootView: View {
             if client.session == nil {
                 DAWelcomeView()
             } else {
-                DAMainView()
+                // 계정마다 열어 둔 탭·선택이 따로 (계정을 바꾸면 화면을 새로 만듦)
+                DAMainView(accountID: client.accountID)
+                    .id(client.accountID ?? "legacy")
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -59,7 +61,7 @@ private struct DAWelcomeView: View {
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $showLogin) {
-            DALoginView { session in client.login(session) }
+            DALoginView { session, user in client.login(session, user: user) }
                 .presentationSizing(.page)
         }
     }
@@ -79,13 +81,18 @@ private struct DAMainView: View {
     @State private var channelId: String?
     @State private var columns: NavigationSplitViewVisibility = .all
     @State private var confirmLogout = false
+    @State private var showAddAccount = false
     /// 사이드바를 바꾸면서 바로 열 채널
     @State private var pendingChannel: String?
-    /// 열어 둔 채팅 탭 (채널 ID). 앱을 다시 켜도 유지
-    @AppStorage("discordAlt.openTabs") private var savedTabs = ""
+    /// 열어 둔 채팅 탭 (채널 ID). 앱을 다시 켜도 유지, 계정마다 따로
+    @AppStorage private var savedTabs: String
     @State private var tabs: [String] = []
     @State private var editingCustomStatus = false
     @State private var customStatusDraft = ""
+
+    init(accountID: String?) {
+        _savedTabs = AppStorage(wrappedValue: "", DAAccounts.key("discordAlt.openTabs", for: accountID))
+    }
 
     /// 채팅만 보기 (서버·채널 목록과 LAena 탭 막대를 숨김)
     private var focused: Bool { columns == .detailOnly }
@@ -210,6 +217,13 @@ private struct DAMainView: View {
                         }
                         .accessibilityLabel("내 상태 바꾸기")
                         Spacer()
+                        Menu {
+                            accountMenu
+                        } label: {
+                            Image(systemName: "person.2.circle")
+                                .font(.title3)
+                        }
+                        .accessibilityLabel("계정 바꾸기")
                         Button {
                             confirmLogout = true
                         } label: {
@@ -222,8 +236,12 @@ private struct DAMainView: View {
             }
             .background(.bar)
         }
-        .confirmationDialog("부계정에서 로그아웃할까요?", isPresented: $confirmLogout) {
+        .confirmationDialog(logoutTitle, isPresented: $confirmLogout, titleVisibility: .visible) {
             Button("로그아웃", role: .destructive) { client.logout() }
+        }
+        .sheet(isPresented: $showAddAccount) {
+            DALoginView { session, user in client.login(session, user: user) }
+                .presentationSizing(.page)
         }
         .alert("사용자 지정 상태", isPresented: $editingCustomStatus) {
             TextField("무슨 일이 있나요?", text: $customStatusDraft)
@@ -234,6 +252,39 @@ private struct DAMainView: View {
                 client.setPresence(status: client.myPresence.status, customStatus: nil)
             }
             Button("취소", role: .cancel) {}
+        }
+    }
+
+    private var logoutTitle: String {
+        let name = client.me?.displayName ?? "이"
+        return client.accounts.count > 1
+            ? "\(name) 계정에서 로그아웃할까요? 다른 계정으로 바뀌고, 저장한 다른 계정은 남습니다."
+            : "\(name) 계정에서 로그아웃할까요?"
+    }
+
+    /// 저장한 계정 사이를 오감. 한 번에 한 계정만 접속하므로 바꾸면 그 계정으로 다시 연결
+    @ViewBuilder
+    private var accountMenu: some View {
+        Section("계정 바꾸기") {
+            ForEach(client.accounts) { account in
+                Button {
+                    client.switchAccount(to: account.id)
+                } label: {
+                    if account.id == client.accountID {
+                        Label(account.user.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(account.user.displayName)
+                    }
+                }
+                .disabled(account.id == client.accountID)
+            }
+        }
+        Section {
+            Button {
+                showAddAccount = true
+            } label: {
+                Label("계정 추가", systemImage: "person.badge.plus")
+            }
         }
     }
 

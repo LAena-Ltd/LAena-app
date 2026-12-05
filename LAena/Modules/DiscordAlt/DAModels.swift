@@ -12,6 +12,33 @@ enum DAJSON {
     }()
 }
 
+/// 배열에서 읽을 수 없는 항목은 건너뜀 (메시지 하나의 형식 때문에 대화 전체가 안 보이지 않게)
+struct DALossyArray<Element: Decodable>: Decodable {
+    var elements: [Element]
+    /// 서버가 보낸 원래 개수 (건너뛴 것 포함)
+    var total: Int
+
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        var out: [Element] = []
+        var count = 0
+        while !c.isAtEnd {
+            count += 1
+            if let e = try? c.decode(Element.self) {
+                out.append(e)
+            } else {
+                _ = try? c.decode(DASkip.self)
+            }
+        }
+        elements = out
+        total = count
+    }
+
+    private struct DASkip: Decodable {
+        init(from decoder: Decoder) throws {}
+    }
+}
+
 enum DACDN {
     static let base = "https://cdn.discordapp.com"
 

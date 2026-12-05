@@ -5,7 +5,7 @@ import WebKit
 /// 아이디·비밀번호·캡차·2단계 인증은 사용자가 직접 입력하고,
 /// 로그인 뒤 웹 클라이언트가 API에 보내는 토큰과 클라이언트 정보를 가로채 저장합니다.
 struct DALoginView: View {
-    let onLogin: (DASession) -> Void
+    let onLogin: (DASession, DAUser) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var checking = false
@@ -44,9 +44,8 @@ struct DALoginView: View {
     /// 가로챈 토큰이 진짜인지 `/users/@me`로 확인
     private func verify(_ session: DASession) async {
         do {
-            let _: DAUser = try await DARest(session: session).get("/users/@me")
-            session.save()
-            onLogin(session)
+            let user: DAUser = try await DARest(session: session).get("/users/@me")
+            onLogin(session, user)
             dismiss()
         } catch {
             problem = error.localizedDescription

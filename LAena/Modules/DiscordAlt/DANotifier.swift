@@ -49,6 +49,14 @@ final class DANotifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// 계정을 바꾸면 이전 계정의 알림을 모두 지움 (눌러도 열 수 없으므로)
+    func clearAll() {
+        center.getDeliveredNotifications { list in
+            let ids = list.filter { $0.request.content.threadIdentifier.hasPrefix(Self.categoryPrefix) }.map(\.request.identifier)
+            if !ids.isEmpty { self.center.removeDeliveredNotifications(withIdentifiers: ids) }
+        }
+    }
+
     // MARK: UNUserNotificationCenterDelegate
 
     /// 앱이 앞에 있어도 배너로 보여 줌 (보고 있는 채팅이면 애초에 알림을 만들지 않음)

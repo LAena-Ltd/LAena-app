@@ -22,6 +22,10 @@ final class DiscordAltClient {
     private(set) var session: DASession?
     private(set) var status: Status = .loggedOut
 
+    /// 저장해 둔 계정들과 지금 쓰는 계정 (nil이면 예전 버전에서 로그인한 계정: 접속하면 목록으로 옮김)
+    private(set) var accounts: [DAAccount] = []
+    private(set) var accountID: String?
+
     private(set) var me: DAUser?
     private(set) var guilds: [DAGuild] = []
     private(set) var channelsByGuild: [String: [DAChannel]] = [:]
@@ -59,32 +63,119 @@ final class DiscordAltClient {
     private var profiles: [String: DAProfile] = [:]
     private var ackTasks: [String: Task<Void, Never>] = [:]
     private var lastTypingSent: [String: Date] = [:]
+    /// 계정을 바꾸면 늘어남. 예전 연결에서 늦게 온 이벤트를 버리는 데 씀
+    private var generation = 0
 
     private static let statusKey = "discordAlt.status"
     private static let customStatusKey = "discordAlt.customStatus"
+    private static let tabsKey = "discordAlt.openTabs"
 
     init() {
-        session = DASession.load()
-        let d = UserDefaults.standard
-        myPresence = DAGateway.Presence(status: d.string(forKey: Self.statusKey) ?? "online",
-                                        customStatus: d.string(forKey: Self.customStatusKey))
+        let saved = DAAccounts.list()
+        var current: String?
+        var restored: DASession?
+        if let id = DAAccounts.currentID ?? saved.first?.id, let s = DAAccounts.session(for: id) {
+            current = id
+            restored = s
+        } else {
+            restored = DASession.load()   // 예전 버전에서 로그인한 계정 (접속하면 목록으로 옮김)
+        }
+        myPresence = Self.loadPresence(for: current)
+        accounts = saved
+        accountID = current
+        session = restored
         DANotifier.shared.onOpen = { [weak self] channelId in self?.requestedChannel = channelId }
     }
 
     var rest: DARest? { session.map(DARest.init) }
 
-    // MARK: 로그인
+    private static func loadPresence(for id: String?) -> DAGateway.Presence {
+        let d = UserDefaults.standard
+        let status = d.string(forKey: DAAccounts.key(statusKey, for: id)) ?? d.string(forKey: statusKey) ?? "online"
+        let custom = d.string(forKey: DAAccounts.key(customStatusKey, for: id))
+        return DAGateway.Presence(status: status, customStatus: custom)
+    }
 
-    func login(_ session: DASession) {
-        self.session = session
-        connect()
+    // MARK: 계정
+
+    /// 새 계정으로 로그인 (이미 있는 계정이면 토큰만 새로 바꿈)
+    func login(_ session: DASession, user: DAUser) {
+        DAAccounts.store(session, for: user.id)
+        upsert(user)
+        activate(session, id: user.id)
         DANotifier.shared.requestPermission()
     }
 
+    /// 저장해 둔 다른 계정으로 바꿈. 지금 계정의 연결을 끊고 그 계정으로 다시 접속
+    func switchAccount(to id: String) {
+        guard id != accountID, let saved = DAAccounts.session(for: id) else { return }
+        activate(saved, id: id)
+    }
+
+    /// 지금 계정만 로그아웃. 다른 계정이 있으면 그 계정으로 바뀜
     func logout() {
-        disconnect()
+        if let id = accountID {
+            DAAccounts.removeSession(for: id)
+            accounts.removeAll { $0.id == id }
+            DAAccounts.saveList(accounts)
+            for key in [Self.tabsKey, Self.statusKey, Self.customStatusKey] {
+                UserDefaults.standard.removeObject(forKey: DAAccounts.key(key, for: id))
+            }
+        }
         DASession.clear()
-        session = nil
+        if let next = accounts.first, let saved = DAAccounts.session(for: next.id) {
+            activate(saved, id: next.id)
+        } else {
+            resetState()
+            session = nil
+            accountID = nil
+            DAAccounts.currentID = nil
+        }
+    }
+
+    private func activate(_ session: DASession, id: String) {
+        resetState()
+        self.session = session
+        accountID = id
+        DAAccounts.currentID = id
+        myPresence = Self.loadPresence(for: id)
+        status = .connecting
+        connect()
+    }
+
+    private func upsert(_ user: DAUser) {
+        if let i = accounts.firstIndex(where: { $0.id == user.id }) {
+            guard accounts[i].user != user else { return }
+            accounts[i].user = user
+        } else {
+            accounts.append(DAAccount(user: user))
+        }
+        DAAccounts.saveList(accounts)
+    }
+
+    /// 예전 버전(계정 하나)에서 로그인한 계정을 계정 목록으로 옮김. 열어 둔 탭·상태도 함께
+    private func adoptLegacy(_ user: DAUser) {
+        guard accountID == nil, let session else { return }
+        DAAccounts.store(session, for: user.id)
+        DASession.clear()
+        let d = UserDefaults.standard
+        for key in [Self.tabsKey, Self.statusKey, Self.customStatusKey] {
+            if let value = d.string(forKey: key) { d.set(value, forKey: DAAccounts.key(key, for: user.id)) }
+            d.removeObject(forKey: key)
+        }
+        accountID = user.id
+        DAAccounts.currentID = user.id
+    }
+
+    /// 계정을 바꾸거나 로그아웃할 때 이전 계정의 내용을 모두 비움
+    private func resetState() {
+        disconnect()
+        for task in ackTasks.values { task.cancel() }
+        ackTasks = [:]
+        lastTypingSent = [:]
+        activeChannel = nil
+        requestedChannel = nil
+        DANotifier.shared.clearAll()
         me = nil
         guilds = []
         channelsByGuild = [:]
@@ -110,7 +201,13 @@ final class DiscordAltClient {
             Task { await gateway.ensureConnected() }
             return
         }
-        let gw = DAGateway(session: session, presence: myPresence) { [weak self] event in self?.handle(event) }
+        generation += 1
+        let current = generation
+        let gw = DAGateway(session: session, presence: myPresence) { [weak self] event in
+            // 계정을 바꾼 뒤 예전 연결에서 늦게 온 이벤트는 버림
+            guard let self, self.generation == current else { return }
+            self.handle(event)
+        }
         gateway = gw
         Task { await gw.start() }
     }
@@ -118,14 +215,15 @@ final class DiscordAltClient {
     func disconnect() {
         guard let gateway else { return }
         self.gateway = nil
+        generation += 1
         Task { await gateway.stop() }
     }
 
     func setPresence(status: String, customStatus: String?) {
         let text = customStatus?.trimmingCharacters(in: .whitespacesAndNewlines)
         myPresence = DAGateway.Presence(status: status, customStatus: (text?.isEmpty ?? true) ? nil : text)
-        UserDefaults.standard.set(myPresence.status, forKey: Self.statusKey)
-        UserDefaults.standard.set(myPresence.customStatus, forKey: Self.customStatusKey)
+        UserDefaults.standard.set(myPresence.status, forKey: DAAccounts.key(Self.statusKey, for: accountID))
+        UserDefaults.standard.set(myPresence.customStatus, forKey: DAAccounts.key(Self.customStatusKey, for: accountID))
         let p = myPresence
         Task { await gateway?.updatePresence(p) }
     }
@@ -144,6 +242,8 @@ final class DiscordAltClient {
 
         case .ready(let ready):
             me = ready.user
+            adoptLegacy(ready.user)
+            if accountID == ready.user.id { upsert(ready.user) }
             for u in ready.users ?? [] { users[u.id] = u }
             for r in ready.relationships ?? [] { if let u = r.user { users[u.id] = u } }
             for c in ready.privateChannels ?? [] { for u in c.recipients ?? [] { users[u.id] = u } }
@@ -164,6 +264,11 @@ final class DiscordAltClient {
             for s in ready.userGuildSettings?.items ?? [] {
                 if s.muted == true, let gid = s.guildId { mutedGuilds.insert(gid) }
                 for o in s.channelOverrides ?? [] where o.muted == true { mutedChannels.insert(o.channelId) }
+            }
+
+            // 새로 접속(이어받기 실패)하면 끊긴 사이의 메시지가 빠져 있으므로 보고 있는 채팅을 다시 받음
+            if let open = activeChannel, messages[open] != nil {
+                Task { try? await refreshMessages(channel: open) }
             }
 
         case .readySupplemental(let sup):
@@ -425,10 +530,11 @@ final class DiscordAltClient {
             guard !reachedStart.contains(id), let first = messages[id]?.first else { return }
             query.append(URLQueryItem(name: "before", value: first.id))
         }
-        let page: [DAMessage] = try await rest.get("/channels/\(id)/messages", query: query)
+        let raw: DALossyArray<DAMessage> = try await rest.get("/channels/\(id)/messages", query: query)
+        let page = raw.elements
         for m in page { if let a = m.author { users[a.id] = a } }
         let ascending = page.reversed()
-        if page.count < 50 { reachedStart.insert(id) }
+        if raw.total < 50 { reachedStart.insert(id) }
         if older {
             messages[id] = Array(ascending) + (messages[id] ?? [])
         } else {
@@ -438,6 +544,40 @@ final class DiscordAltClient {
             }
         }
     }
+
+    /// 이미 연 채팅에 다시 들어오거나 앱으로 돌아왔을 때: 최신 50개를 다시 받아 지금 목록에 합침.
+    /// 앱이 백그라운드에 있거나 다시 접속하는 사이 온 메시지가 빠지지 않게 함
+    func refreshMessages(channel id: String) async throws {
+        guard let existing = messages[id], !existing.isEmpty else { return try await loadMessages(channel: id) }
+        guard let rest else { return }
+        let raw: DALossyArray<DAMessage> = try await rest.get("/channels/\(id)/messages",
+                                                              query: [URLQueryItem(name: "limit", value: "50")])
+        for m in raw.elements { if let a = m.author { users[a.id] = a } }
+        let fresh = Array(raw.elements.reversed())
+        guard let oldest = fresh.first.map({ Self.order($0.id) }),
+              let newest = fresh.last.map({ Self.order($0.id) }) else { return }
+
+        let list = messages[id] ?? []   // 받는 사이 바뀌었을 수 있으니 다시 읽음
+        let lastKnown = list.last.map { Self.order($0.id) } ?? 0
+        // 받는 동안 새로 온 메시지와 아직 보내는 중인 메시지는 남김
+        let newer = list.filter { Self.order($0.id) > newest }
+        if raw.total < 50 {
+            // 채널 전체가 50개 이하: 받은 것이 전부
+            messages[id] = dedupe(fresh + newer)
+            reachedStart.insert(id)
+        } else if oldest <= lastKnown {
+            // 겹침: 그 이전은 그대로, 겹친 구간은 새로 받은 것으로 (수정·삭제 반영)
+            let older = list.filter { Self.order($0.id) < oldest }
+            messages[id] = dedupe(older + fresh + newer)
+        } else {
+            // 50개 넘게 밀림: 최신 것만 두고, 이전 것은 위로 올리면 다시 불러옴
+            messages[id] = dedupe(fresh + newer)
+            reachedStart.remove(id)
+        }
+        if let last = fresh.last { setLastMessage(last.id, channel: id, guild: channel(id)?.guildId) }
+    }
+
+    private static func order(_ id: String) -> UInt64 { UInt64(id) ?? 0 }
 
     func send(_ text: String, channel id: String, files: [DAUpload] = [],
               replyTo reply: DAMessage? = nil, mentionReplied: Bool = true) async throws {
@@ -475,10 +615,15 @@ final class DiscordAltClient {
 
         do {
             let sent: DAMessage = try await rest.post("/channels/\(id)/messages", body: payload)
-            if let i = messages[id]?.firstIndex(where: { $0.id == nonce || $0.id == sent.id }) {
-                messages[id]?[i] = sent
+            if var list = messages[id] {
+                // 임시 메시지를 바꿈. 다시 받기로 진짜 메시지가 먼저 들어와 있으면 임시 메시지만 지움
+                if let i = list.firstIndex(where: { $0.id == nonce }) {
+                    list[i] = sent
+                } else if !list.contains(where: { $0.id == sent.id }) {
+                    list.append(sent)
+                }
+                messages[id] = dedupe(list)
             }
-            messages[id] = dedupe(messages[id] ?? [])
         } catch {
             messages[id]?.removeAll { $0.id == nonce }
             throw error
