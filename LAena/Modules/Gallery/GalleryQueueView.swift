@@ -13,7 +13,7 @@ struct GalleryQueueView: View {
                     ContentUnavailableView {
                         Label("대기열이 비었어요", systemImage: "tray")
                     } description: {
-                        Text("그림을 길게 누르거나 그림 화면에서 '대기열에 넣기'를 누르면, 다른 그림을 보는 동안 Mac이 차례로 분석해 분석함에 저장합니다.")
+                        Text("그림을 길게 누르거나 그림 화면에서 '대기열에 넣기'를 누르면, 차례로 분석해 분석함에 저장합니다.")
                     }
                 } else {
                     Section {
@@ -26,7 +26,7 @@ struct GalleryQueueView: View {
                                 }
                         }
                     } footer: {
-                        Text("Mac 모델은 한 번에 한 장씩 분석합니다. 끝난 그림은 위쪽 '분석함'에서 볼 수 있어요. Mac이 쉬는 중이면 기다렸다가 알아서 다시 시도합니다.")
+                        Text("끝난 그림은 위쪽 '분석함'에서 볼 수 있어요. Mac이 쉬는 중이면 기다렸다가 알아서 다시 시도합니다.")
                     }
                 }
             }
@@ -70,6 +70,8 @@ struct GalleryQueueView: View {
         switch job.kind {
         case .translate:
             return "번역만"
+        case .direct:
+            return "Gemini · API 직접 분석"
         case .persona(let id):
             let name = caption.personas.first { $0.id == id }?.name ?? id
             return "페르소나 · \(name)"
@@ -85,7 +87,7 @@ struct GalleryQueueView: View {
         case .working:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
-                Text("Mac이 분석하는 중…")
+                Text(job.kind == .direct ? "Gemini가 분석하는 중…" : "Mac이 분석하는 중…")
             }
             .foregroundStyle(LAenaModule.gallery.color)
         case .resting(let until):

@@ -29,6 +29,7 @@
   (Mac은 Tiger로 찾은 기기에 52791 포트로 붙음. 밖에서는 갤러리 설정에 Tailscale 주소).
   받은 코멘트는 그림과 함께 `분석함`(Application Support/Gallery/Analyzed)에 저장돼 오프라인으로 다시 볼 수 있습니다.
   `번역만`을 고르면 Mac의 영어 긴 설명을 iPad의 애플 번역(Translation 프레임워크)으로 한국어로 옮깁니다 (외부 AI 안 거침).
+  `API 직접 분석`은 iPad에서 그림을 Gemini로 보내 한국어 설명을 받습니다. 갤러리 설정 › API 직접 분석에서 Gemini API 키를 등록하면 됩니다.
   한국 통신망에서는 danbooru.donmai.us · konachan.com · gelbooru.com 접속이 막혀 있어 yande.re가 기본입니다.
 - **설정**: 테마(기본 다크), PadDesk 설정, Tiger 보관 설정.
 

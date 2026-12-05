@@ -1,0 +1,125 @@
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// iPad에서 Gemini에 그림을 직접 보내 한국어 설명을 받습니다.
+enum GalleryDirectAnalysis {
+    private static let endpoint = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent")!
+    private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+
+    static func analyze(_ post: GalleryPost, localImage: URL?, key: String) async throws -> String {
+        let image: Data
+        if let localImage, FileManager.default.fileExists(atPath: localImage.path) {
+            image = try jpeg(at: localImage)
+        } else {
+            let (file, response) = try await BooruClient.session.download(from: post.sampleURL)
+            defer { try? FileManager.default.removeItem(at: file) }
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                throw Failure.image
+            }
+            image = try jpeg(at: file)
+        }
+        try Task.checkCancellation()
+        let request = try makeRequest(image: image, key: key)
+        let (data, response) = try await session.data(for: request)
+        return try readResponse(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    /// 미리보기에서 방향을 보정한 JPEG를 만들어 크기를 제한하고 원본 메타데이터를 제외합니다.
+    static func jpeg(at url: URL) throws -> Data {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1600,
+        ]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let data = CFDataCreateMutable(nil, 0),
+              let output = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)
+        else { throw Failure.image }
+        CGImageDestinationAddImage(output, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(output) else { throw Failure.image }
+        return data as Data
+    }
+
+    static func makeRequest(image: Data, key: String) throws -> URLRequest {
+        let parts: [[String: Any]] = [
+            ["inlineData": ["mimeType": "image/jpeg", "data": image.base64EncodedString()]],
+            ["text": "그림에 보이는 대상, 구도, 색감과 분위기를 자연스러운 한국어로 설명해 주세요. 확실하지 않은 내용은 추측하지 마세요."],
+        ]
+        var request = URLRequest(url: endpoint, timeoutInterval: 90)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["contents": [["parts": parts]]])
+        return request
+    }
+
+    static func readResponse(_ data: Data, status: Int) throws -> String {
+        let response = try? JSONDecoder().decode(Response.self, from: data)
+        switch status {
+        case 200: break
+        case 401, 403: throw Failure.invalidKey
+        case 400 where response?.error?.details?.contains(where: { $0.reason == "API_KEY_INVALID" }) == true:
+            throw Failure.invalidKey
+        case 429: throw Failure.quota
+        default: throw Failure.server(status)
+        }
+        let candidate = response?.candidates?.first
+        if response?.promptFeedback?.blockReason != nil ||
+            ["SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "IMAGE_PROHIBITED_CONTENT", "BLOCKLIST"]
+            .contains(candidate?.finishReason ?? "") {
+            throw Failure.refused
+        }
+        let text = candidate?.content?.parts?.compactMap { $0.thought == true ? nil : $0.text }
+            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let text, !text.isEmpty else { throw Failure.empty }
+        return text
+    }
+
+    private struct Response: Decodable {
+        struct Candidate: Decodable {
+            struct Content: Decodable {
+                struct Part: Decodable {
+                    var text: String?
+                    var thought: Bool?
+                }
+                var parts: [Part]?
+            }
+            var content: Content?
+            var finishReason: String?
+        }
+        struct Feedback: Decodable { var blockReason: String? }
+        struct Problem: Decodable {
+            struct Detail: Decodable { var reason: String? }
+            var details: [Detail]?
+        }
+        var candidates: [Candidate]?
+        var promptFeedback: Feedback?
+        var error: Problem?
+    }
+
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    enum Failure: LocalizedError {
+        case noKey, invalidKey, image, quota, refused, empty
+        case server(Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .noKey: "갤러리 설정 › API 직접 분석에 Gemini API 키를 저장해 주세요."
+            case .invalidKey: "Gemini API 키가 잘못됐거나 이 모델을 사용할 권한이 없습니다."
+            case .image: "분석할 그림을 열지 못했습니다."
+            case .quota: "Gemini API 요청 한도에 도달했습니다. 잠시 뒤 다시 시도하거나 API 할당량을 확인하세요."
+            case .refused: "Gemini가 이 이미지에 대한 분석을 반환하지 않았습니다."
+            case .empty: "Gemini 응답에 설명이 없습니다."
+            case .server(let status): "Gemini API 요청에 실패했습니다. (\(status))"
+            }
+        }
+    }
+}

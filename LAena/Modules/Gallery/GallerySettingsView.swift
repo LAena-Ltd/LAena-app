@@ -14,6 +14,8 @@ struct GallerySettingsView: View {
     @State private var confirmClearFavorites = false
     @State private var confirmClearArchive = false
     @State private var videoBytes = GalleryVideoCache.totalBytes
+    @State private var directAPIKey = ""
+    @State private var directAPIKeyProblem: String?
 
     var body: some View {
         @Bindable var caption = caption
@@ -49,6 +51,36 @@ struct GallerySettingsView: View {
                     Text("이미지 분석 (Mac)")
                 } footer: {
                     Text("Mac의 LAena Host › 이미지 분석이 켜져 있어야 합니다. 같은 Wi‑Fi면 자동으로 찾고, 밖에서는 Mac의 Tailscale 주소를 넣으세요. 페르소나와 AI 키는 Mac에서 정합니다.")
+                }
+
+                Section {
+                    LabeledContent("Gemini API 키", value: caption.hasDirectAPIKey ? "저장됨" : "등록 안 됨")
+                    SecureField(caption.hasDirectAPIKey ? "새 Gemini API 키" : "Gemini API 키 입력", text: $directAPIKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("API 키 저장") {
+                        if caption.saveDirectAPIKey(directAPIKey) {
+                            directAPIKey = ""
+                            directAPIKeyProblem = nil
+                        } else {
+                            directAPIKeyProblem = "키를 저장하지 못했습니다. 키에 공백이 없는지 확인하세요."
+                        }
+                    }
+                    .disabled(directAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if caption.hasDirectAPIKey {
+                        Button("저장된 API 키 지우기", role: .destructive) {
+                            caption.removeDirectAPIKey()
+                            directAPIKey = ""
+                            directAPIKeyProblem = caption.hasDirectAPIKey ? "키를 지우지 못했습니다." : nil
+                        }
+                    }
+                    if let directAPIKeyProblem {
+                        Text(directAPIKeyProblem).font(.footnote).foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text("API 직접 분석")
+                } footer: {
+                    Text("키는 이 iPad의 키체인에 저장됩니다. 그림에서 ‘API 직접 분석’을 요청하면 선택한 이미지가 Gemini로 전송됩니다. API 계정에 사용량이 집계됩니다.")
                 }
 
                 Section {

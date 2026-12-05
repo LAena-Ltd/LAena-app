@@ -242,9 +242,10 @@ struct GalleryRootView: View {
             Button {
                 queue.add(post)
             } label: {
-                Label(caption.kind == .translate ? "분석 대기열에 넣기 (번역만)" : "분석 대기열에 넣기 (페르소나)",
+                Label("분석 대기열에 넣기 (\(caption.kind.title))",
                       systemImage: "tray.and.arrow.down")
             }
+            .disabled(caption.kind == .direct && !caption.hasDirectAPIKey)
         }
         Button {
             taste.toggleFavorite(post)

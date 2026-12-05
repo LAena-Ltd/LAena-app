@@ -2,8 +2,7 @@ import Foundation
 import Observation
 import Translation
 
-/// 분석 대기열: 그림 여러 장을 맡겨 두고 다른 그림을 보는 동안 Mac이 하나씩 분석합니다.
-/// 끝난 결과는 그림과 함께 분석함(이 iPad)에 저장됩니다. Mac 모델은 한 번에 하나만 돌므로 차례대로 처리합니다.
+/// 그림을 한 장씩 분석하고 결과를 이 iPad의 분석함에 저장합니다.
 @MainActor
 @Observable
 final class GalleryQueue {
@@ -13,6 +12,8 @@ final class GalleryQueue {
             case persona(String)
             /// 번역만
             case translate
+            /// iPad에서 Gemini에 그림을 바로 전송
+            case direct
         }
 
         enum State: Equatable {
@@ -34,6 +35,7 @@ final class GalleryQueue {
             switch kind {
             case .persona(let id): id
             case .translate: GalleryCaptionClient.translateID
+            case .direct: GalleryCaptionClient.directID
             }
         }
 
@@ -65,16 +67,21 @@ final class GalleryQueue {
         jobs.contains { $0.post.id == post.id && $0.isActive }
     }
 
-    func activeJob(for post: GalleryPost) -> Job? {
-        jobs.first { $0.post.id == post.id && $0.isActive }
+    func activeJob(for post: GalleryPost, archiveKey: String) -> Job? {
+        jobs.first { $0.post.id == post.id && $0.archiveKey == archiveKey && $0.isActive }
     }
 
     // MARK: 맡기기
 
-    /// 지금 고른 종류(페르소나·번역만)로 대기열에 넣음. 이미 들어 있거나 분석함에 있으면 넣지 않음
+    /// 지금 고른 종류로 대기열에 넣음. 이미 들어 있거나 분석함에 있으면 넣지 않음
     @discardableResult
     func add(_ post: GalleryPost) -> Bool {
-        let kind: Job.Kind = caption.kind == .translate ? .translate : .persona(caption.personaID)
+        let kind: Job.Kind = switch caption.kind {
+        case .persona: .persona(caption.personaID)
+        case .translate: .translate
+        case .direct: .direct
+        }
+        guard kind != .direct || caption.hasDirectAPIKey else { return false }
         let job = Job(post: post, kind: kind)
         guard !jobs.contains(where: { $0.post.id == post.id && $0.kind == kind && $0.isActive }),
               archive.comment(for: post, persona: job.archiveKey) == nil else { return false }
@@ -148,6 +155,8 @@ final class GalleryQueue {
                 throw QueueError.empty
             }
             return try await translate(english, post: job.post, started: started)
+        case .direct:
+            return try await caption.directAnalysis(for: job.post, localImage: archive.fileURL(for: job.post))
         }
     }
 

@@ -198,7 +198,7 @@ struct GalleryPostView: View {
 
 // MARK: - AI 코멘트
 
-/// Mac이 만든 설명 + 페르소나 코멘트 또는 번역만. 받은 것은 그림과 함께 분석함(iPad)에 저장
+/// Mac 분석과 API 직접 분석의 결과를 보여 주고 분석함에 저장합니다.
 private struct GalleryCommentSection: View {
     let post: GalleryPost
     @Environment(GalleryCaptionClient.self) private var caption
@@ -211,6 +211,7 @@ private struct GalleryCommentSection: View {
     @State private var working = false
     @State private var problem: String?
     @State private var started: Date?
+    @State private var showSettings = false
 
     /// 번역 기다리는 영어 설명
     private struct PendingTranslation {
@@ -226,8 +227,13 @@ private struct GalleryCommentSection: View {
     private var result: PersonaResult? {
         if let fetched, fetched.persona == caption.activeID { return fetched }
         if let saved = archive.comment(for: post, persona: caption.activeID) { return saved }
-        if caption.baseURL == nil { return archive.entry(for: post)?.comments.values.first }
+        if caption.kind != .direct, caption.baseURL == nil { return archive.entry(for: post)?.comments.values.first }
         return nil
+    }
+
+    private var lookupID: String {
+        let host = caption.kind == .direct ? "" : caption.baseURL?.absoluteString ?? ""
+        return "\(post.id)|\(caption.activeID)|\(host)"
     }
 
     var body: some View {
@@ -255,6 +261,16 @@ private struct GalleryCommentSection: View {
 
             if let result {
                 resultView(result)
+            } else if caption.kind == .direct {
+                if caption.hasDirectAPIKey || working {
+                    askView(service: "Gemini")
+                } else {
+                    Text("API 직접 분석을 사용하려면 이 iPad에 Gemini API 키를 등록하세요.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button("갤러리 설정 열기") { showSettings = true }
+                        .laenaGlassButton()
+                }
             } else {
                 switch caption.host {
                 case .searching:
@@ -270,7 +286,7 @@ private struct GalleryCommentSection: View {
                             .laenaGlassButton()
                     }
                 case .found(let name, _):
-                    askView(mac: name)
+                    askView(service: name)
                 }
             }
         }
@@ -280,7 +296,10 @@ private struct GalleryCommentSection: View {
         .translationTask(translation) { session in
             await translate(using: session)
         }
-        .task(id: "\(post.id)|\(caption.activeID)|\(caption.baseURL?.absoluteString ?? "")") {
+        .sheet(isPresented: $showSettings) {
+            GallerySettingsView().galleryLockCover()
+        }
+        .task(id: lookupID) {
             fetched = nil
             problem = nil
             // 분석함에 있으면 Mac에 묻지 않음
@@ -288,13 +307,17 @@ private struct GalleryCommentSection: View {
             // Mac에 이미 만든 설명이 있으면 모델을 켜지 않고 바로 보여 줌
             switch caption.kind {
             case .persona:
-                guard let saved = try? await caption.comment(for: post, onlySaved: true) else { return }
+                guard let saved = try? await caption.comment(for: post, onlySaved: true),
+                      !Task.isCancelled else { return }
                 fetched = saved
                 // 분석함에 있는 그림이면 이 코멘트도 같이 보관 (그림은 다시 받지 않음)
                 if archive.contains(post) { await archive.save(post, comment: saved) }
             case .translate:
-                guard let english = try? await caption.caption(for: post, mode: .long, onlySaved: true) else { return }
+                guard let english = try? await caption.caption(for: post, mode: .long, onlySaved: true),
+                      !Task.isCancelled else { return }
                 requestTranslation(english, save: archive.contains(post))
+            case .direct:
+                break
             }
         }
     }
@@ -343,7 +366,7 @@ private struct GalleryCommentSection: View {
             Text(footnote(result))
                 .font(.caption)
                 .foregroundStyle(result.refused ? .orange : .secondary)
-            if !result.refused {
+            if !result.refused, !result.caption.isEmpty {
                 DisclosureGroup("영어 원문 (조이캡션)") {
                     Text(result.caption)
                         .font(.callout)
@@ -389,13 +412,13 @@ private struct GalleryCommentSection: View {
         }
     }
 
-    private func askView(mac: String) -> some View {
+    private func askView(service: String) -> some View {
         Group {
-            if let job = queue.activeJob(for: post) {
+            if let job = queue.activeJob(for: post, archiveKey: caption.activeID) {
                 // 대기열에서 처리 중: 끝나면 분석함에 저장되고 여기 바로 보임
                 HStack(spacing: 10) {
                     if job.state == .working { ProgressView() } else { Image(systemName: "clock") }
-                    Text(job.state == .working ? "대기열에서 \(mac)이(가) 분석하는 중…" : "분석 대기열에서 기다리는 중")
+                    Text(job.state == .working ? "대기열에서 \(service)이(가) 분석하는 중…" : "분석 대기열에서 기다리는 중")
                     Spacer()
                     Button("빼기") { queue.remove(job.id) }
                         .buttonStyle(.borderless)
@@ -406,9 +429,9 @@ private struct GalleryCommentSection: View {
                 HStack(spacing: 10) {
                     ProgressView()
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(pending != nil ? "번역하는 중…" : "\(mac)이(가) 그림을 보는 중…")
+                        Text(pending != nil ? "번역하는 중…" : "\(service)이(가) 그림을 보는 중…")
                         if let started {
-                            Text("모델이 꺼져 있었으면 20초쯤 걸려요 · \(started, style: .timer)")
+                            Text(started, style: .timer)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
@@ -426,10 +449,13 @@ private struct GalleryCommentSection: View {
                     Button {
                         Task { await ask() }
                     } label: {
-                        if caption.kind == .translate {
+                        switch caption.kind {
+                        case .translate:
                             Label("번역 받기", systemImage: "character.book.closed")
-                        } else {
+                        case .persona:
                             Label("코멘트 받기", systemImage: "sparkles")
+                        case .direct:
+                            Label("Gemini로 사진 분석", systemImage: "sparkles")
                         }
                     }
                     .laenaGlassButton(prominent: true)
@@ -441,7 +467,7 @@ private struct GalleryCommentSection: View {
                     }
                     .laenaGlassButton()
                     .tint(LAenaModule.gallery.color)
-                    Text(explanation(mac: mac))
+                    Text(explanation(service: service))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -449,29 +475,30 @@ private struct GalleryCommentSection: View {
         }
     }
 
-    private func explanation(mac: String) -> String {
+    private func explanation(service: String) -> String {
         let save = archive.autoSave ? " 받은 것은 그림과 함께 분석함에 저장됩니다." : ""
         switch caption.kind {
         case .persona:
-            return "\(mac)의 로컬 모델이 그림을 영어로 설명하고, 안전 등급은 Gemini · 그 외는 Grok이 페르소나 말투로 다듬습니다. AI에는 그림이 아니라 설명 글만 갑니다." + save
+            return "\(service)의 로컬 모델이 그림을 영어로 설명하고, 안전 등급은 Gemini · 그 외는 Grok이 페르소나 말투로 다듬습니다. AI에는 그림이 아니라 설명 글만 갑니다." + save
         case .translate:
-            return "\(mac)의 로컬 모델이 그림을 영어로 자세히 설명하고, 이 iPad가 그대로 한국어로 번역합니다. 외부 AI를 거치지 않아 거절이나 순화가 없습니다. 처음 한 번은 번역 언어를 내려받을지 묻습니다." + save
+            return "\(service)의 로컬 모델이 그림을 영어로 자세히 설명하고, 이 iPad가 그대로 한국어로 번역합니다. 외부 AI를 거치지 않아 거절이나 순화가 없습니다. 처음 한 번은 번역 언어를 내려받을지 묻습니다." + save
+        case .direct:
+            return "이 iPad가 그림을 Gemini에 보내 한국어 설명을 받습니다. 움짤은 미리보기 한 장을 보냅니다." + save
         }
     }
 
     private func ask() async {
+        guard !working else { return }
         working = true
         started = .now
         problem = nil
         do {
+            let comment: PersonaResult?
             switch caption.kind {
             case .persona:
-                defer { working = false }
-                let comment = try await caption.comment(for: post)
-                fetched = comment
-                if let comment, archive.autoSave {
-                    await archive.save(post, comment: comment)
-                }
+                comment = try await caption.comment(for: post)
+            case .direct:
+                comment = try await caption.directAnalysis(for: post, localImage: archive.fileURL(for: post))
             case .translate:
                 guard let english = try await caption.caption(for: post, mode: .long) else {
                     working = false
@@ -479,7 +506,13 @@ private struct GalleryCommentSection: View {
                 }
                 // 번역이 끝나면 translate(using:)에서 working을 끔
                 requestTranslation(english, save: archive.autoSave)
+                return
             }
+            fetched = comment
+            if let comment, archive.autoSave {
+                await archive.save(post, comment: comment)
+            }
+            working = false
         } catch {
             working = false
             if (error as? URLError)?.code == .cancelled { return }
@@ -490,6 +523,9 @@ private struct GalleryCommentSection: View {
     private func footnote(_ result: PersonaResult) -> String {
         if result.persona == GalleryCaptionClient.translateID {
             return "번역만 · 이 iPad에서 번역 · " + (result.cached ? "저장된 설명" : String(format: "%.0f초", result.seconds))
+        }
+        if result.persona == GalleryCaptionClient.directID {
+            return "Gemini · API 직접 분석 · " + String(format: "%.0f초", result.seconds)
         }
         let who = caption.personas.first { $0.id == result.persona }?.name ?? result.persona
         let by = result.refused ? "AI가 거절해서 영어 설명을 보여 줌" : (result.provider?.title ?? "")

@@ -24,16 +24,18 @@ final class GalleryCaptionClient {
         didSet { UserDefaults.standard.set(personaID, forKey: Keys.persona) }
     }
 
-    /// 코멘트 종류: 페르소나 말투(Gemini·Grok) 또는 번역만(iPad의 애플 번역)
+    /// 코멘트 종류: Mac 분석 후 페르소나·번역 또는 iPad에서 Gemini 직접 분석
     enum CommentKind: String, CaseIterable, Identifiable {
         case persona
         case translate
+        case direct
 
         var id: String { rawValue }
         var title: String {
             switch self {
             case .persona: "페르소나"
             case .translate: "번역만"
+            case .direct: "API 직접 분석"
             }
         }
     }
@@ -44,14 +46,24 @@ final class GalleryCaptionClient {
 
     /// 분석함에 번역을 보관할 때 쓰는 이름 (페르소나 id 자리)
     static let translateID = "_translate"
+    static let directID = "_direct_gemini"
 
     /// 지금 보여 줄 코멘트의 열쇠
-    var activeID: String { kind == .translate ? Self.translateID : personaID }
+    var activeID: String {
+        switch kind {
+        case .persona: personaID
+        case .translate: Self.translateID
+        case .direct: Self.directID
+        }
+    }
+
+    private(set) var hasDirectAPIKey = KeychainStore.load(account: Keys.directAPIKey) != nil
 
     private enum Keys {
         static let address = "gallery.captionAddress"
         static let persona = "gallery.persona"
         static let kind = "gallery.commentKind"
+        static let directAPIKey = "gallery.directAnalysis.gemini"
     }
 
     private static let session: URLSession = {
@@ -114,6 +126,30 @@ final class GalleryCaptionClient {
     }
 
     // MARK: 요청
+
+    func saveDirectAPIKey(_ value: String) -> Bool {
+        let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, !key.contains(where: \.isWhitespace),
+              KeychainStore.save(key, account: Keys.directAPIKey) else { return false }
+        hasDirectAPIKey = true
+        return true
+    }
+
+    func removeDirectAPIKey() {
+        KeychainStore.delete(account: Keys.directAPIKey)
+        hasDirectAPIKey = KeychainStore.load(account: Keys.directAPIKey) != nil
+    }
+
+    func directAnalysis(for post: GalleryPost, localImage: URL?) async throws -> PersonaResult {
+        guard let key = KeychainStore.load(account: Keys.directAPIKey) else {
+            throw GalleryDirectAnalysis.Failure.noKey
+        }
+        let started = Date()
+        let text = try await GalleryDirectAnalysis.analyze(post, localImage: localImage, key: key)
+        return PersonaResult(key: post.id, persona: Self.directID, text: text, caption: "",
+                             provider: .gemini, refused: false, cached: false,
+                             seconds: Date().timeIntervalSince(started))
+    }
 
     /// 페르소나 코멘트. `onlySaved`면 Mac에 저장된 것만 확인하고 없으면 nil (모델을 켜지 않음)
     func comment(for post: GalleryPost, persona: String? = nil, onlySaved: Bool = false) async throws -> PersonaResult? {
