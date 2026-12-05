@@ -70,8 +70,8 @@ struct GalleryQueueView: View {
         switch job.kind {
         case .translate:
             return "번역만"
-        case .direct:
-            return "Gemini · API 직접 분석"
+        case .direct(let options):
+            return "\(options.model.title) · \(options.persona.title)"
         case .persona(let id):
             let name = caption.personas.first { $0.id == id }?.name ?? id
             return "페르소나 · \(name)"
@@ -87,7 +87,7 @@ struct GalleryQueueView: View {
         case .working:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
-                Text(job.kind == .direct ? "Gemini가 분석하는 중…" : "Mac이 분석하는 중…")
+                Text(job.isDirect ? "Gemini가 분석하는 중…" : "Mac이 분석하는 중…")
             }
             .foregroundStyle(LAenaModule.gallery.color)
         case .resting(let until):

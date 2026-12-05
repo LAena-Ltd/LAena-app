@@ -13,7 +13,7 @@ final class GalleryQueue {
             /// 번역만
             case translate
             /// iPad에서 Gemini에 그림을 바로 전송
-            case direct
+            case direct(GalleryDirectAnalysis.Options)
         }
 
         enum State: Equatable {
@@ -44,6 +44,11 @@ final class GalleryQueue {
             case .waiting, .working, .resting: true
             case .done, .failed: false
             }
+        }
+
+        var isDirect: Bool {
+            if case .direct = kind { return true }
+            return false
         }
     }
 
@@ -79,11 +84,11 @@ final class GalleryQueue {
         let kind: Job.Kind = switch caption.kind {
         case .persona: .persona(caption.personaID)
         case .translate: .translate
-        case .direct: .direct
+        case .direct: .direct(caption.directOptions)
         }
-        guard kind != .direct || caption.hasDirectAPIKey else { return false }
         let job = Job(post: post, kind: kind)
-        guard !jobs.contains(where: { $0.post.id == post.id && $0.kind == kind && $0.isActive }),
+        guard (!job.isDirect || caption.hasDirectAPIKey),
+              activeJob(for: post, archiveKey: job.archiveKey) == nil,
               archive.comment(for: post, persona: job.archiveKey) == nil else { return false }
         jobs.append(job)
         startIfNeeded()
@@ -155,8 +160,8 @@ final class GalleryQueue {
                 throw QueueError.empty
             }
             return try await translate(english, post: job.post, started: started)
-        case .direct:
-            return try await caption.directAnalysis(for: job.post, localImage: archive.fileURL(for: job.post))
+        case .direct(let options):
+            return try await caption.directAnalysis(for: job.post, localImage: archive.fileURL(for: job.post), options: options)
         }
     }
 

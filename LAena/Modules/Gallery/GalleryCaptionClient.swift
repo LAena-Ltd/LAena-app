@@ -58,12 +58,28 @@ final class GalleryCaptionClient {
     }
 
     private(set) var hasDirectAPIKey = KeychainStore.load(account: Keys.directAPIKey) != nil
+    var directModel: GalleryDirectAnalysis.Model {
+        didSet { UserDefaults.standard.set(directModel.rawValue, forKey: Keys.directModel) }
+    }
+    var directPersona: GalleryDirectAnalysis.Persona {
+        didSet { UserDefaults.standard.set(directPersona.rawValue, forKey: Keys.directPersona) }
+    }
+    var directCustomPersona: String {
+        didSet { UserDefaults.standard.set(directCustomPersona, forKey: Keys.directCustomPersona) }
+    }
+
+    var directOptions: GalleryDirectAnalysis.Options {
+        .init(model: directModel, persona: directPersona, customPersona: directCustomPersona)
+    }
 
     private enum Keys {
         static let address = "gallery.captionAddress"
         static let persona = "gallery.persona"
         static let kind = "gallery.commentKind"
         static let directAPIKey = "gallery.directAnalysis.gemini"
+        static let directModel = "gallery.directAnalysis.model"
+        static let directPersona = "gallery.directAnalysis.persona"
+        static let directCustomPersona = "gallery.directAnalysis.customPersona"
     }
 
     private static let session: URLSession = {
@@ -78,6 +94,9 @@ final class GalleryCaptionClient {
         manualAddress = UserDefaults.standard.string(forKey: Keys.address) ?? ""
         personaID = UserDefaults.standard.string(forKey: Keys.persona) ?? "curator"
         kind = CommentKind(rawValue: UserDefaults.standard.string(forKey: Keys.kind) ?? "") ?? .persona
+        directModel = GalleryDirectAnalysis.Model(rawValue: UserDefaults.standard.string(forKey: Keys.directModel) ?? "") ?? .hydrogen
+        directPersona = GalleryDirectAnalysis.Persona(rawValue: UserDefaults.standard.string(forKey: Keys.directPersona) ?? "") ?? .neutral
+        directCustomPersona = UserDefaults.standard.string(forKey: Keys.directCustomPersona) ?? ""
     }
 
     var baseURL: URL? {
@@ -140,15 +159,16 @@ final class GalleryCaptionClient {
         hasDirectAPIKey = KeychainStore.load(account: Keys.directAPIKey) != nil
     }
 
-    func directAnalysis(for post: GalleryPost, localImage: URL?) async throws -> PersonaResult {
+    func directAnalysis(for post: GalleryPost, localImage: URL?, options: GalleryDirectAnalysis.Options) async throws -> PersonaResult {
         guard let key = KeychainStore.load(account: Keys.directAPIKey) else {
             throw GalleryDirectAnalysis.Failure.noKey
         }
         let started = Date()
-        let text = try await GalleryDirectAnalysis.analyze(post, localImage: localImage, key: key)
+        let text = try await GalleryDirectAnalysis.analyze(post, localImage: localImage, key: key, options: options)
         return PersonaResult(key: post.id, persona: Self.directID, text: text, caption: "",
                              provider: .gemini, refused: false, cached: false,
-                             seconds: Date().timeIntervalSince(started))
+                             seconds: Date().timeIntervalSince(started),
+                             analysisModel: options.model.title, analysisPersona: options.persona.title)
     }
 
     /// 페르소나 코멘트. `onlySaved`면 Mac에 저장된 것만 확인하고 없으면 nil (모델을 켜지 않음)

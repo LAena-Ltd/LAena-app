@@ -63,7 +63,7 @@ struct PersonaInfo: Codable, Hashable, Identifiable, Sendable {
     var name: String
 }
 
-struct PersonaResult: Codable, Sendable {
+struct PersonaResult: Codable, Equatable, Sendable {
     var key: String
     var persona: String
     /// 페르소나 말투의 한국어 문장 (거부되면 영어 캡션)
@@ -75,6 +75,9 @@ struct PersonaResult: Codable, Sendable {
     var refused: Bool
     var cached: Bool
     var seconds: Double
+    /// 직접 분석의 모델과 페르소나 표시 이름. 기존 저장 결과에는 없을 수 있음
+    var analysisModel: String? = nil
+    var analysisPersona: String? = nil
 }
 
 enum CaptionMode: String, Codable, CaseIterable, Sendable {

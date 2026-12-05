@@ -21,6 +21,10 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.4.10", date: "2026년 12월 6일", changes: [
+            .init(kind: .improved, module: .gallery, text: "API 직접 분석에서 Gemini 모델과 페르소나를 고를 수 있습니다. 직접 말투를 입력하거나, 설정을 바꿔 기존 그림을 다시 분석할 수 있어요."),
+            .init(kind: .fixed, module: .gallery, text: "AI 코멘트의 굵게, 기울임, 제목, 목록과 LaTeX 수식을 서식에 맞춰 표시합니다."),
+        ]),
         LAenaRelease(version: "1.4.9", date: "2026년 12월 6일", changes: [
             .init(kind: .new, module: .gallery, text: "API 직접 분석: 갤러리 설정에서 Gemini API 키를 등록하면 iPad가 그림을 Gemini로 바로 보내 한국어 설명을 받습니다. 대기열과 분석함에서도 쓸 수 있어요."),
         ]),

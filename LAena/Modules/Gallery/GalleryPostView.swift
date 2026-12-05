@@ -250,6 +250,14 @@ private struct GalleryCommentSection: View {
                     }
                     .pickerStyle(.menu)
                     .disabled(working)
+                } else if caption.kind == .direct {
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Label("직접 분석 설정", systemImage: "gearshape")
+                            .labelStyle(.iconOnly)
+                    }
+                    .disabled(working)
                 }
             }
 
@@ -261,9 +269,10 @@ private struct GalleryCommentSection: View {
 
             if let result {
                 resultView(result)
-            } else if caption.kind == .direct {
+            }
+            if caption.kind == .direct {
                 if caption.hasDirectAPIKey || working {
-                    askView(service: "Gemini")
+                    askView(service: "Gemini", hasResult: result != nil)
                 } else {
                     Text("API 직접 분석을 사용하려면 이 iPad에 Gemini API 키를 등록하세요.")
                         .font(.subheadline)
@@ -271,7 +280,7 @@ private struct GalleryCommentSection: View {
                     Button("갤러리 설정 열기") { showSettings = true }
                         .laenaGlassButton()
                 }
-            } else {
+            } else if result == nil {
                 switch caption.host {
                 case .searching:
                     Text("이미지 분석을 켠 Mac을 찾는 중…")
@@ -360,9 +369,8 @@ private struct GalleryCommentSection: View {
 
     private func resultView(_ result: PersonaResult) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(result.text)
+            GalleryCommentText(text: result.text)
                 .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
             Text(footnote(result))
                 .font(.caption)
                 .foregroundStyle(result.refused ? .orange : .secondary)
@@ -384,6 +392,7 @@ private struct GalleryCommentSection: View {
 
     @ViewBuilder
     private func archiveRow(_ result: PersonaResult) -> some View {
+        let saved = archive.comment(for: post, persona: result.persona)
         if archive.saving.contains(post.id) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
@@ -391,7 +400,7 @@ private struct GalleryCommentSection: View {
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
-        } else if archive.comment(for: post, persona: result.persona) != nil {
+        } else if result.persona == GalleryCaptionClient.directID ? saved == result : saved != nil {
             Label("분석함에 저장됨 · 이 iPad", systemImage: "checkmark.circle.fill")
                 .font(.subheadline)
                 .foregroundStyle(.green)
@@ -403,7 +412,7 @@ private struct GalleryCommentSection: View {
                 Button {
                     Task { await archive.save(post, comment: result) }
                 } label: {
-                    Label(archive.contains(post) ? "이 코멘트도 분석함에 저장" : "분석함에 저장 (이 iPad)",
+                    Label(saved == nil ? "분석함에 저장 (이 iPad)" : "새 결과를 분석함에 저장",
                           systemImage: "square.and.arrow.down")
                 }
                 .laenaGlassButton()
@@ -412,7 +421,7 @@ private struct GalleryCommentSection: View {
         }
     }
 
-    private func askView(service: String) -> some View {
+    private func askView(service: String, hasResult: Bool = false) -> some View {
         Group {
             if let job = queue.activeJob(for: post, archiveKey: caption.activeID) {
                 // 대기열에서 처리 중: 끝나면 분석함에 저장되고 여기 바로 보임
@@ -455,18 +464,20 @@ private struct GalleryCommentSection: View {
                         case .persona:
                             Label("코멘트 받기", systemImage: "sparkles")
                         case .direct:
-                            Label("Gemini로 사진 분석", systemImage: "sparkles")
+                            Label(hasResult ? "다시 분석" : "Gemini로 사진 분석", systemImage: "sparkles")
                         }
                     }
                     .laenaGlassButton(prominent: true)
                     .tint(LAenaModule.gallery.color)
-                    Button {
-                        queue.add(post)
-                    } label: {
-                        Label("대기열에 넣고 다른 그림 보기", systemImage: "tray.and.arrow.down")
+                    if !hasResult {
+                        Button {
+                            queue.add(post)
+                        } label: {
+                            Label("대기열에 넣고 다른 그림 보기", systemImage: "tray.and.arrow.down")
+                        }
+                        .laenaGlassButton()
+                        .tint(LAenaModule.gallery.color)
                     }
-                    .laenaGlassButton()
-                    .tint(LAenaModule.gallery.color)
                     Text(explanation(service: service))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -483,7 +494,7 @@ private struct GalleryCommentSection: View {
         case .translate:
             return "\(service)의 로컬 모델이 그림을 영어로 자세히 설명하고, 이 iPad가 그대로 한국어로 번역합니다. 외부 AI를 거치지 않아 거절이나 순화가 없습니다. 처음 한 번은 번역 언어를 내려받을지 묻습니다." + save
         case .direct:
-            return "이 iPad가 그림을 Gemini에 보내 한국어 설명을 받습니다. 움짤은 미리보기 한 장을 보냅니다." + save
+            return "\(caption.directModel.title) · \(caption.directPersona.title). 이 iPad가 그림을 Gemini에 보냅니다." + save
         }
     }
 
@@ -498,7 +509,8 @@ private struct GalleryCommentSection: View {
             case .persona:
                 comment = try await caption.comment(for: post)
             case .direct:
-                comment = try await caption.directAnalysis(for: post, localImage: archive.fileURL(for: post))
+                comment = try await caption.directAnalysis(for: post, localImage: archive.fileURL(for: post),
+                                                           options: caption.directOptions)
             case .translate:
                 guard let english = try await caption.caption(for: post, mode: .long) else {
                     working = false
@@ -525,7 +537,8 @@ private struct GalleryCommentSection: View {
             return "번역만 · 이 iPad에서 번역 · " + (result.cached ? "저장된 설명" : String(format: "%.0f초", result.seconds))
         }
         if result.persona == GalleryCaptionClient.directID {
-            return "Gemini · API 직접 분석 · " + String(format: "%.0f초", result.seconds)
+            return [result.analysisModel ?? "Gemini", result.analysisPersona, String(format: "%.0f초", result.seconds)]
+                .compactMap { $0 }.joined(separator: " · ")
         }
         let who = caption.personas.first { $0.id == result.persona }?.name ?? result.persona
         let by = result.refused ? "AI가 거절해서 영어 설명을 보여 줌" : (result.provider?.title ?? "")

@@ -54,6 +54,20 @@ struct GallerySettingsView: View {
                 }
 
                 Section {
+                    Picker("Gemini 모델", selection: $caption.directModel) {
+                        ForEach(GalleryDirectAnalysis.Model.allCases, id: \.self) {
+                            Text($0.pickerTitle).tag($0)
+                        }
+                    }
+                    Picker("직접 분석 페르소나", selection: $caption.directPersona) {
+                        ForEach(GalleryDirectAnalysis.Persona.allCases, id: \.self) {
+                            Text($0.title).tag($0)
+                        }
+                    }
+                    if caption.directPersona == .custom {
+                        TextField("말투와 역할을 입력", text: $caption.directCustomPersona, axis: .vertical)
+                            .lineLimit(3...6)
+                    }
                     LabeledContent("Gemini API 키", value: caption.hasDirectAPIKey ? "저장됨" : "등록 안 됨")
                     SecureField(caption.hasDirectAPIKey ? "새 Gemini API 키" : "Gemini API 키 입력", text: $directAPIKey)
                         .textInputAutocapitalization(.never)
