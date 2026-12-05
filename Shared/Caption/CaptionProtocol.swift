@@ -32,7 +32,9 @@ enum CaptionProtocol {
 
     /// 이 태그가 하나라도 있으면 분석도 페르소나도 하지 않음 (미성년 묘사)
     static let blockedTags: Set<String> = [
-        "gay"
+        "loli", "lolicon", "shota", "shotacon", "child", "children", "toddler",
+        "kindergarten_uniform", "elementary_school_student", "aged_down",
+        "gay",
     ]
 
     static func hasBlockedTag(_ tags: String) -> Bool {
