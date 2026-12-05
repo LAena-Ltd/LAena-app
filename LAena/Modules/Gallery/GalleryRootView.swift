@@ -41,7 +41,7 @@ struct GalleryRootView: View {
             .navigationDestination(for: GalleryPost.self) { post in
                 GalleryPostView(post: post)
             }
-            .searchable(text: $store.searchText, prompt: "태그 검색 (예: hatsune_miku blue_sky)")
+            .searchable(text: $store.searchText, prompt: searchPrompt)
             .searchSuggestions {
                 ForEach(suggestions, id: \.name) { item in
                     Button {
@@ -63,7 +63,9 @@ struct GalleryRootView: View {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled else { return }
                 let last = store.searchText.split(separator: " ").last.map(String.init) ?? ""
-                suggestions = await BooruClient.suggestTags(store.source, prefix: last)
+                suggestions = store.source == .joyreactor
+                    ? await JoyReactorClient.suggestTags(prefix: last)
+                    : await BooruClient.suggestTags(store.source, prefix: last)
             }
             .toolbar { toolbar }
             .sheet(isPresented: $showQueue) {
@@ -153,7 +155,7 @@ struct GalleryRootView: View {
             }
 
             HStack(spacing: 8) {
-                if store.feed == .popular && store.activeTags.isEmpty {
+                if store.feed == .popular && store.activeTags.isEmpty && store.source.hasPeriods {
                     Picker("기간", selection: $store.period) {
                         ForEach(GalleryPeriod.allCases) { Text($0.title).tag($0) }
                     }
@@ -190,6 +192,12 @@ struct GalleryRootView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .glassBackground(in: RoundedRectangle(cornerRadius: LAenaTheme.tileCorner, style: .continuous))
         }
+    }
+
+    private var searchPrompt: String {
+        store.source == .joyreactor
+            ? "태그 검색 (예: horo anime_ero · 띄어쓰기는 _)"
+            : "태그 검색 (예: hatsune_miku blue_sky)"
     }
 
     // MARK: 그림 칸
@@ -382,6 +390,17 @@ private struct GalleryCell: View {
                 if post.rating != .safe {
                     GalleryRatingBadge(rating: post.rating)
                         .padding(6)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if post.isVideo {
+                    Image(systemName: "play.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.white)
+                        .padding(6)
+                        .background(.black.opacity(0.55), in: Circle())
+                        .padding(6)
+                        .accessibilityLabel("움짤")
                 }
             }
             .contentShape(Rectangle())

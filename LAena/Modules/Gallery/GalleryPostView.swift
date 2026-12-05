@@ -35,7 +35,7 @@ struct GalleryPostView: View {
                 }
             }
         }
-        .navigationTitle("\(post.source.title) #\(post.postID)")
+        .navigationTitle("\(post.source.title) #\(post.parentID ?? post.postID)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -65,7 +65,18 @@ struct GalleryPostView: View {
 
     // MARK: 그림
 
+    @ViewBuilder
     private var picture: some View {
+        if post.isVideo {
+            // 움짤·동영상: 받아서 반복 재생. 분석함에 있으면 받기 전·실패 때 저장된 첫 장면을 보여 줌
+            GalleryVideoView(post: post, poster: archive.fileURL(for: post) ?? post.sampleURL)
+                .background(Color.black.opacity(0.04))
+        } else {
+            still
+        }
+    }
+
+    private var still: some View {
         let local = archive.fileURL(for: post)
         return ZStack {
             Color.black.opacity(0.04)
@@ -101,6 +112,7 @@ struct GalleryPostView: View {
     private var summary: some View {
         HStack(spacing: 10) {
             if post.rating != .safe { GalleryRatingBadge(rating: post.rating) }
+            if post.isVideo { Label("움짤", systemImage: "play.rectangle") }
             Label("\(post.score)", systemImage: "arrow.up")
             Text("\(post.width)×\(post.height)")
             if let created = post.created {

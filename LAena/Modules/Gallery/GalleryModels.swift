@@ -5,6 +5,7 @@ enum GallerySource: String, Codable, CaseIterable, Identifiable, Sendable {
     case yandere
     case konachan
     case danbooru
+    case joyreactor
 
     var id: String { rawValue }
 
@@ -13,6 +14,7 @@ enum GallerySource: String, Codable, CaseIterable, Identifiable, Sendable {
         case .yandere: "yande.re"
         case .konachan: "Konachan"
         case .danbooru: "Danbooru"
+        case .joyreactor: "JoyReactor"
         }
     }
 
@@ -21,6 +23,7 @@ enum GallerySource: String, Codable, CaseIterable, Identifiable, Sendable {
         case .yandere: "고화질 일러스트 · 모든 등급"
         case .konachan: "배경화면 위주 · 안전 등급만 (konachan.net)"
         case .danbooru: "태그가 가장 자세함 · 네트워크에 따라 막힐 수 있음"
+        case .joyreactor: "러시아 커뮤니티 · 움짤 포함 · 태그는 영어·러시아어"
         }
     }
 
@@ -29,18 +32,26 @@ enum GallerySource: String, Codable, CaseIterable, Identifiable, Sendable {
         case .yandere: URL(string: "https://yande.re")!
         case .konachan: URL(string: "https://konachan.net")!
         case .danbooru: URL(string: "https://danbooru.donmai.us")!
+        case .joyreactor: URL(string: "https://joyreactor.cc")!
         }
     }
 
     /// Moebooru 계열(yande.re · Konachan)은 같은 API
-    var isMoebooru: Bool { self != .danbooru }
+    var isMoebooru: Bool { self == .yandere || self == .konachan }
+
+    /// booru 사이트인지 (JoyReactor는 따로 받음)
+    var isBooru: Bool { self != .joyreactor }
 
     /// 이 사이트가 안전 등급만 보여 주는지
     var safeOnly: Bool { self == .konachan }
 
+    /// 인기 순위에서 기간(오늘·이번 주·이번 달)을 고를 수 있는지. JoyReactor는 사이트의 '베스트' 목록을 그대로 씀
+    var hasPeriods: Bool { self != .joyreactor }
+
     func pageURL(postID: Int) -> URL {
         switch self {
         case .danbooru: baseURL.appending(path: "posts/\(postID)")
+        case .joyreactor: baseURL.appending(path: "post/\(postID)")
         default: baseURL.appending(path: "post/show/\(postID)")
         }
     }
@@ -173,11 +184,17 @@ struct GalleryPost: Codable, Hashable, Identifiable, Sendable {
     /// 원본
     var fileURL: URL
     var created: Date?
+    /// 글 번호 (JoyReactor는 글 하나에 그림이 여러 장이라 postID는 그림 번호, 이건 글 번호)
+    var parentID: Int? = nil
+    /// 움짤·동영상 (JoyReactor의 GIF·WEBM·MP4는 mp4로 받음). 있으면 sampleURL은 첫 장면 그림
+    var videoURL: URL? = nil
 
     /// 사이트를 넘어 겹치지 않는 열쇠. Mac 캡션 저장 열쇠로도 씀
     var id: String { "\(source.rawValue):\(postID)" }
 
-    var pageURL: URL { source.pageURL(postID: postID) }
+    var pageURL: URL { source.pageURL(postID: parentID ?? postID) }
+
+    var isVideo: Bool { videoURL != nil }
 
     var aspect: Double { height > 0 ? Double(width) / Double(height) : 1 }
 

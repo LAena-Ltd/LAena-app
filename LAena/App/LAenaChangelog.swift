@@ -21,6 +21,11 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.4.8", date: "2026년 12월 6일", changes: [
+            .init(kind: .new, module: .gallery, text: "JoyReactor: 갤러리 위쪽 사이트에서 JoyReactor를 고르면 애니 그림을 추천·인기·최신 순으로 봅니다. 글 하나에 그림이 여러 장이면 한 장씩 따로 보여요."),
+            .init(kind: .new, module: .gallery, text: "움짤도 봅니다: 재생 표시가 붙은 칸을 열면 받아서 소리 끈 채 반복 재생합니다. 한 번 받은 움짤은 다시 볼 때 바로 나와요. (설정 › 보기에서 지울 수 있음)"),
+            .init(kind: .improved, module: .gallery, text: "JoyReactor 태그는 영어·러시아어라 검색창 자동 완성으로 찾으면 편합니다. 띄어쓰기는 _로 씁니다 (예: anime_ero). 움짤도 첫 장면으로 AI 코멘트를 받을 수 있어요."),
+        ]),
         LAenaRelease(version: "1.4.7", date: "2026년 12월 6일", changes: [
             .init(kind: .new, module: .padDesk, text: "USB 유선 연결: iPad를 케이블로 Mac에 꽂으면 Wi‑Fi보다 유선을 먼저 씁니다. 보는 중에 꽂으면 유선으로 바뀌고, 빼면 Wi‑Fi로 돌아갑니다. (Mac의 LAena Host도 이 버전이어야 합니다)"),
             .init(kind: .improved, module: .padDesk, text: "Mac 목록에 케이블로 이어진 Mac이 맨 위에 케이블 표시와 함께 보이고, Mac의 LAena Host에도 유선 연결 상태가 나옵니다."),

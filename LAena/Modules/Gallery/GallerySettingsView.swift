@@ -13,6 +13,7 @@ struct GallerySettingsView: View {
     @State private var confirmReset = false
     @State private var confirmClearFavorites = false
     @State private var confirmClearArchive = false
+    @State private var videoBytes = GalleryVideoCache.totalBytes
 
     var body: some View {
         @Bindable var caption = caption
@@ -94,8 +95,21 @@ struct GallerySettingsView: View {
                          : "이 기기에 암호가 설정돼 있지 않아 잠금을 쓸 수 없습니다. 설정 앱 › Face ID 및 암호에서 암호를 먼저 켜 주세요.")
                 }
 
-                Section("보기") {
+                Section {
                     Toggle("Questionable·Explicit 그림 흐리게", isOn: $blurSensitive)
+                    LabeledContent("받아 둔 움짤") {
+                        Text(ByteCountFormatter.string(fromByteCount: Int64(videoBytes), countStyle: .file))
+                            .monospacedDigit()
+                    }
+                    Button("움짤 지우기", role: .destructive) {
+                        GalleryVideoCache.removeAll()
+                        videoBytes = 0
+                    }
+                    .disabled(videoBytes == 0)
+                } header: {
+                    Text("보기")
+                } footer: {
+                    Text("JoyReactor 움짤은 한 번 받아 두고 다시 볼 때 씁니다. \(GalleryVideoCache.limit / 1024 / 1024)MB를 넘으면 오래 안 본 것부터 지워요.")
                 }
 
                 Section {
@@ -129,10 +143,14 @@ struct GallerySettingsView: View {
                     Text("좋아요하면 그 그림의 태그 점수가 오르고, 별로예요를 누르면 내려갑니다. 왼쪽으로 밀면 태그를 뺄 수 있어요. 이 iPad 안에만 저장됩니다.")
                 }
 
-                Section("사이트") {
+                Section {
                     ForEach(GallerySource.allCases) { source in
                         LabeledContent(source.title, value: source.note)
                     }
+                } header: {
+                    Text("사이트")
+                } footer: {
+                    Text("JoyReactor는 공식 공개 API가 아니라 사이트가 쓰는 API로 받아서, 사이트가 바뀌면 잠시 안 될 수 있어요. 태그는 영어·러시아어이고 띄어쓰기는 _로 씁니다. 인기는 사이트의 '베스트' 목록입니다.")
                 }
             }
             .navigationTitle("갤러리 설정")

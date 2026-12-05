@@ -30,6 +30,8 @@ final class GalleryStore {
     let archive: GalleryArchive
 
     private var page = 1
+    /// JoyReactor 최신·인기 목록에서 다음에 받을 위치 (등급에 안 맞는 글을 건너뛴 만큼 앞서 감)
+    private var joyOffset = 0
     private var generation = 0
     private var shown: Set<String> = []
 
@@ -55,6 +57,7 @@ final class GalleryStore {
     func reload() async {
         generation += 1
         page = 1
+        joyOffset = 0
         posts = []
         shown = []
         hasMore = true
@@ -103,13 +106,13 @@ final class GalleryStore {
         defer { if token == generation { isLoading = false } }
 
         do {
-            let batch = try await fetch(page: page)
+            let (batch, more) = try await fetch(page: page)
             guard token == generation else { return }
             let fresh = batch.filter { !shown.contains($0.id) && !taste.isHidden($0) }
             shown.formUnion(fresh.map(\.id))
             posts += fresh
             page += 1
-            hasMore = !batch.isEmpty
+            hasMore = more
         } catch is CancellationError {
             return
         } catch {
@@ -119,7 +122,14 @@ final class GalleryStore {
         }
     }
 
-    private func fetch(page: Int) async throws -> [GalleryPost] {
+    /// 한 쪽과, 더 받을 게 있는지
+    private func fetch(page: Int) async throws -> ([GalleryPost], Bool) {
+        if source == .joyreactor { return try await fetchJoyReactor(page: page) }
+        let batch = try await fetchBooru(page: page)
+        return (batch, !batch.isEmpty)
+    }
+
+    private func fetchBooru(page: Int) async throws -> [GalleryPost] {
         let tags = activeTags
         switch feed {
         case .favorites, .analyzed:
@@ -139,9 +149,48 @@ final class GalleryStore {
         }
     }
 
+    // MARK: JoyReactor
+
+    private func fetchJoyReactor(page: Int) async throws -> ([GalleryPost], Bool) {
+        let tags = activeTags
+        let token = generation
+        // 받는 사이 목록을 새로 시작했으면 위치를 건드리지 않음
+        func advance(_ result: JoyReactorClient.Page) {
+            if token == generation { joyOffset = result.nextOffset }
+        }
+        switch feed {
+        case .favorites, .analyzed:
+            return ([], false)
+        case .latest, .popular:
+            let result = try await JoyReactorClient.feed(tags: tags, order: feed == .popular ? .best : .new,
+                                                         offset: joyOffset, rating: rating)
+            advance(result)
+            return (result.posts, !result.exhausted)
+        case .forYou:
+            if !tags.isEmpty {
+                let result = try await JoyReactorClient.feed(tags: tags, order: .new, offset: joyOffset, rating: rating)
+                advance(result)
+                return (rank(result.posts), !result.exhausted)
+            }
+            let top = taste.topTags(12)
+            guard !top.isEmpty else {
+                recommendationFallback = true
+                let result = try await JoyReactorClient.feed(tags: [], order: .best, offset: joyOffset, rating: rating)
+                advance(result)
+                return (result.posts, !result.exhausted)
+            }
+            let picks = Self.weightedPicks(top, count: 4)
+            let found = try await JoyReactorClient.recommend(tags: picks, page: page, rating: rating)
+            return (rank(found.filter { !taste.isFavorite($0) }), !found.isEmpty)
+        }
+    }
+
+    // MARK: booru 추천
+
     /// 취향 태그 몇 개로 나눠 검색하고, 합쳐서 취향 점수로 순위를 매김
     private func recommend(page: Int) async throws -> [GalleryPost] {
-        let top = taste.topTags(12)
+        // JoyReactor에서 생긴 러시아어 태그는 booru에 없어서 뺌
+        let top = taste.topTags(24).filter { $0.tag.allSatisfy(\.isASCII) }.prefix(12).map { $0 }
         guard !top.isEmpty else {
             recommendationFallback = true
             return try await BooruClient.popular(source, period: .week, page: page, rating: rating)
