@@ -5,7 +5,6 @@ import Foundation
 /// 사이트가 쓰는 GraphQL API(`api.joyreactor.cc/graphql`)를 로그인 없이 씁니다. 공식 공개 API가 아니라서 바뀔 수 있어요.
 /// 글 하나에 그림이 여러 장 있어서 그림 한 장을 `GalleryPost` 하나로 다룹니다 (postID = 그림 번호, parentID = 글 번호).
 /// 태그는 booru처럼 소문자·밑줄로 바꿔 둡니다 ("Spice and Wolf" → "spice_and_wolf"). 사이트에 물을 때 다시 띄어 씀.
-/// 미성년 묘사 태그(영어·러시아어)가 붙은 글은 여기서 걸러서 화면에 아예 오지 않습니다.
 enum JoyReactorClient {
     /// 태그를 고르지 않았을 때 보는 태그 (애니 그림 전체)
     static let baseTag = "Anime"
@@ -43,7 +42,6 @@ enum JoyReactorClient {
 
     /// 태그(없으면 Anime) 목록. 등급에 맞는 그림이 하나도 없으면 몇 번 더 넘겨 봄
     static func feed(tags: [String], order: Order, offset: Int, rating: GalleryRatingFilter) async throws -> Page {
-        if tags.contains(where: isBlocked) { return Page(posts: [], nextOffset: offset, exhausted: true) }
         var offset = offset
         for _ in 0..<3 {
             let raw = try await fetchBatch(tags: tags, order: order, offset: offset, rating: rating)
@@ -60,10 +58,9 @@ enum JoyReactorClient {
 
     /// 추천: 취향 태그 몇 개의 좋은 글을 한 번에 받음 (태그마다 다른 쪽을 섞어서)
     static func recommend(tags: [String], page: Int, rating: GalleryRatingFilter) async throws -> [GalleryPost] {
-        let picks = tags.filter { !isBlocked($0) }
         var fields: [String] = []
         var variables: [String: Any] = [:]
-        for (index, tag) in picks.enumerated() {
+        for (index, tag) in tags.enumerated() {
             let offset = (Int.random(in: 0...2) + (page - 1) * 3) * postsPerPage
             fields.append("t\(index): tag(name: $t\(index)) { postPager(type: GOOD) { posts(offset: \(offset)) { ...P } } }")
             variables["t\(index)"] = siteTag(tag)
@@ -72,7 +69,7 @@ enum JoyReactorClient {
             fields.append("base: tag(name: \"\(baseTag)\") { postPager(type: BEST) { posts(offset: 0) { ...P } } }")
         }
         guard !fields.isEmpty else { return [] }
-        let declarations = picks.indices.map { "$t\($0): String" }.joined(separator: ", ")
+        let declarations = tags.indices.map { "$t\($0): String" }.joined(separator: ", ")
         let query = "query\(declarations.isEmpty ? "" : "(\(declarations))") { \(fields.joined(separator: " ")) } \(postFields)"
         let data = try await graphQL(query, variables: variables)
         let raw = data.values.flatMap { value -> [[String: Any]] in
@@ -85,12 +82,12 @@ enum JoyReactorClient {
     /// 검색창 자동 완성 (많이 쓰인 순). 이름은 갤러리 태그 모양(소문자·밑줄)으로
     static func suggestTags(prefix: String) async -> [(name: String, count: Int)] {
         let text = siteTag(prefix.trimmingCharacters(in: .whitespaces))
-        guard text.count >= 2, !isBlocked(text) else { return [] }
+        guard text.count >= 2 else { return [] }
         let query = "query($m: String!) { tagAutocomplete(mask: $m) { name count } }"
         guard let data = try? await graphQL(query, variables: ["m": text]),
               let list = data["tagAutocomplete"] as? [[String: Any]] else { return [] }
         return list.compactMap { item in
-            guard let name = item["name"] as? String, !isBlocked(name) else { return nil }
+            guard let name = item["name"] as? String else { return nil }
             return (galleryTag(name), item["count"] as? Int ?? 0)
         }
     }
@@ -105,28 +102,6 @@ enum JoyReactorClient {
     /// 갤러리 태그 → 사이트에 물을 이름 (사이트는 대소문자를 가리지 않음)
     static func siteTag(_ tag: String) -> String {
         tag.replacingOccurrences(of: "_", with: " ")
-    }
-
-    // MARK: 미성년 태그 차단
-
-    /// 이 낱말이 이름에 들어간 태그 ("Lolicon хентай", "Shota Admiral (Kantai Collection)" 등)
-    static let blockedWords: Set<String> = [
-        "loli", "lolicon", "shota", "shotacon", "toddlercon",
-        "лоли", "лоликон", "шота", "шотакон",
-    ]
-
-    /// 이름 전체가 이것인 태그
-    static let blockedNames: Set<String> = [
-        "child", "children", "kids", "toddler", "kindergarten uniform", "elementary school student", "aged down",
-        "lolita", "лолита",
-        "дети", "ребенок", "ребёнок", "детский сад", "детсад", "детишки", "малыш", "малыши",
-    ]
-
-    /// 미성년 묘사 태그인지 (사이트 이름이든 갤러리 태그든)
-    static func isBlocked(_ tag: String) -> Bool {
-        let name = siteTag(tag).lowercased().trimmingCharacters(in: .whitespaces)
-        if blockedNames.contains(name) { return true }
-        return name.split(whereSeparator: { !$0.isLetter }).contains { blockedWords.contains(String($0)) }
     }
 
     // MARK: 내부
@@ -172,14 +147,12 @@ enum JoyReactorClient {
         return (0..<pagesPerRequest).flatMap { pager["p\($0)"] as? [[String: Any]] ?? [] }
     }
 
-    /// 글 → 그림 한 장씩. 미성년 태그가 있는 글은 통째로 뺌
+    /// 글을 그림 한 장씩 나눕니다.
     static func pictures(from posts: [[String: Any]]) -> [GalleryPost] {
         posts.flatMap { post -> [GalleryPost] in
             guard let postID = numericID(post["id"]) else { return [] }
             let tagObjects = (post["postTags"] as? [[String: Any]] ?? []).compactMap { $0["tag"] as? [String: Any] }
             let names = tagObjects.compactMap { $0["name"] as? String }
-            guard !names.contains(where: isBlocked) else { return [] }
-
             let tags = names.filter { !metaTags.contains($0.lowercased()) }.map(galleryTag)
             let artists = tagObjects.compactMap { tag -> String? in
                 guard let name = tag["name"] as? String, !metaTags.contains(name.lowercased()),
