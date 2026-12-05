@@ -24,36 +24,15 @@ final class GalleryCaptionClient {
         didSet { UserDefaults.standard.set(personaID, forKey: Keys.persona) }
     }
 
-    /// 코멘트 종류: Mac 분석 후 페르소나·번역 또는 iPad에서 Gemini 직접 분석
-    enum CommentKind: String, CaseIterable, Identifiable {
-        case persona
-        case translate
-        case direct
-
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .persona: "페르소나"
-            case .translate: "번역만"
-            case .direct: "API 직접 분석"
-            }
-        }
-    }
-
-    var kind: CommentKind {
+    var kind: GalleryCommentSelection.Kind {
         didSet { UserDefaults.standard.set(kind.rawValue, forKey: Keys.kind) }
     }
 
-    /// 분석함에 번역을 보관할 때 쓰는 이름 (페르소나 id 자리)
-    static let translateID = "_translate"
-    static let directID = "_direct_gemini"
-
-    /// 지금 보여 줄 코멘트의 열쇠
-    var activeID: String {
-        switch kind {
-        case .persona: personaID
-        case .translate: Self.translateID
-        case .direct: Self.directID
+    var selection: GalleryCommentSelection {
+        get { GalleryCommentSelection(kind: kind, personaID: personaID) }
+        set {
+            if case .persona(let id) = newValue { personaID = id }
+            kind = newValue.kind
         }
     }
 
@@ -93,7 +72,7 @@ final class GalleryCaptionClient {
     init() {
         manualAddress = UserDefaults.standard.string(forKey: Keys.address) ?? ""
         personaID = UserDefaults.standard.string(forKey: Keys.persona) ?? "curator"
-        kind = CommentKind(rawValue: UserDefaults.standard.string(forKey: Keys.kind) ?? "") ?? .persona
+        kind = GalleryCommentSelection.Kind(rawValue: UserDefaults.standard.string(forKey: Keys.kind) ?? "") ?? .persona
         directModel = GalleryDirectAnalysis.Model(rawValue: UserDefaults.standard.string(forKey: Keys.directModel) ?? "") ?? .hydrogen
         directPersona = GalleryDirectAnalysis.Persona(rawValue: UserDefaults.standard.string(forKey: Keys.directPersona) ?? "") ?? .neutral
         directCustomPersona = UserDefaults.standard.string(forKey: Keys.directCustomPersona) ?? ""
@@ -165,7 +144,7 @@ final class GalleryCaptionClient {
         }
         let started = Date()
         let text = try await GalleryDirectAnalysis.analyze(post, localImage: localImage, key: key, options: options)
-        return PersonaResult(key: post.id, persona: Self.directID, text: text, caption: "",
+        return PersonaResult(key: post.id, persona: GalleryCommentSelection.directID, text: text, caption: "",
                              provider: .gemini, refused: false, cached: false,
                              seconds: Date().timeIntervalSince(started),
                              analysisModel: options.model.title, analysisPersona: options.persona.title)

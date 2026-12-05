@@ -22,6 +22,11 @@ struct GalleryRootView: View {
         let query: Int
     }
 
+    private struct PostDestination: Hashable {
+        let post: GalleryPost
+        let fromArchive: Bool
+    }
+
     var body: some View {
         @Bindable var store = store
 
@@ -38,8 +43,8 @@ struct GalleryRootView: View {
             }
             .refreshable { await store.reload() }
             .navigationTitle(LAenaModule.gallery.name)
-            .navigationDestination(for: GalleryPost.self) { post in
-                GalleryPostView(post: post)
+            .navigationDestination(for: PostDestination.self) { destination in
+                GalleryPostView(post: destination.post, fromArchive: destination.fromArchive)
             }
             .searchable(text: $store.searchText, prompt: searchPrompt)
             .searchSuggestions {
@@ -215,7 +220,7 @@ struct GalleryRootView: View {
         let posts = visiblePosts
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 6)], spacing: 6) {
             ForEach(posts) { post in
-                NavigationLink(value: post) {
+                NavigationLink(value: PostDestination(post: post, fromArchive: store.feed == .analyzed)) {
                     GalleryCell(post: post,
                                 imageURL: archive.fileURL(for: post).map(GalleryImageCache.thumbnailURL) ?? post.previewURL,
                                 liked: taste.isFavorite(post),

@@ -34,8 +34,8 @@ final class GalleryQueue {
         var archiveKey: String {
             switch kind {
             case .persona(let id): id
-            case .translate: GalleryCaptionClient.translateID
-            case .direct: GalleryCaptionClient.directID
+            case .translate: GalleryCommentSelection.translateID
+            case .direct: GalleryCommentSelection.directID
             }
         }
 
@@ -80,9 +80,9 @@ final class GalleryQueue {
 
     /// 지금 고른 종류로 대기열에 넣음. 이미 들어 있거나 분석함에 있으면 넣지 않음
     @discardableResult
-    func add(_ post: GalleryPost) -> Bool {
-        let kind: Job.Kind = switch caption.kind {
-        case .persona: .persona(caption.personaID)
+    func add(_ post: GalleryPost, selection: GalleryCommentSelection? = nil) -> Bool {
+        let kind: Job.Kind = switch selection ?? caption.selection {
+        case .persona(let id): .persona(id)
         case .translate: .translate
         case .direct: .direct(caption.directOptions)
         }
@@ -178,7 +178,7 @@ final class GalleryQueue {
         }
         return PersonaResult(
             key: post.id,
-            persona: GalleryCaptionClient.translateID,
+            persona: GalleryCommentSelection.translateID,
             text: response.targetText,
             caption: english.text,
             provider: nil,
