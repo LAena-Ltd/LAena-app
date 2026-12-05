@@ -27,6 +27,7 @@
   ♥하면 태그·작가 점수가 오르고(별로예요는 내림), 추천은 점수 높은 태그로 검색해 태그 점수 합으로 순위를 매깁니다 (이 iPad에만 저장).
   등급 고르기(안전만·수위 조금·전부), 미성년 태그 그림은 아예 안 보입니다. 그림을 열면 Mac에 `AI 코멘트`를 부탁할 수 있습니다
   (Mac은 Tiger로 찾은 기기에 52791 포트로 붙음. 밖에서는 갤러리 설정에 Tailscale 주소).
+  받은 코멘트는 그림과 함께 `분석함`(Application Support/Gallery/Analyzed)에 저장돼 오프라인으로 다시 볼 수 있습니다.
   한국 통신망에서는 danbooru.donmai.us · konachan.com · gelbooru.com 접속이 막혀 있어 yande.re가 기본입니다.
 - **설정**: 테마(기본 다크), PadDesk 설정, Tiger 보관 설정.
 
@@ -73,6 +74,14 @@ Tools/build-check.sh
 - 카드·아이콘 타일·버튼은 Liquid Glass(iOS·macOS 26+), 이전 버전은 시스템 머티리얼.
 - 로고 원본은 `Branding/laena-logo-source.png`. `swift Tools/make-icons.swift`를 실행하면 배경을 지우고
   앱 아이콘(iPad 라이트·다크·틴트, Mac), 앱 안 로고, 메뉴 막대 아이콘, 투명 로고 PNG(`Branding/`)를 다시 만듭니다.
+
+## 버전 규칙
+
+`a.b.c.d` (끝의 0은 생략: 1.4.1 = 1.4.1.0). 올릴 때 두 타깃의 `MARKETING_VERSION`과 `CURRENT_PROJECT_VERSION`(+1), `LAenaChangelog`를 같이 고칩니다.
+- **a**: 거의 전체가 바뀌는 큰 업데이트
+- **b**: 새 앱(모듈) 추가 — Tiger, PadDesk, Discord Alt, Gallery 같은
+- **c**: 기존 앱 안에 기능 하나 추가
+- **d**: 자잘한 버그 수정
 
 ## 폴더 구조
 

@@ -5,6 +5,7 @@ struct GalleryRootView: View {
     @Environment(GalleryStore.self) private var store
     @Environment(GalleryTaste.self) private var taste
     @Environment(GalleryCaptionClient.self) private var caption
+    @Environment(GalleryArchive.self) private var archive
     @Environment(TigerHostBrowser.self) private var tiger
     @AppStorage("gallery.blurSensitive") private var blurSensitive = false
 
@@ -139,7 +140,11 @@ struct GalleryRootView: View {
     // MARK: 그림 칸
 
     private var visiblePosts: [GalleryPost] {
-        let list = store.feed == .favorites ? store.favoritePosts : store.posts
+        let list = switch store.feed {
+        case .favorites: store.favoritePosts
+        case .analyzed: store.analyzedPosts
+        default: store.posts
+        }
         return list.filter { !taste.isHidden($0) }
     }
 
@@ -148,7 +153,10 @@ struct GalleryRootView: View {
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 6)], spacing: 6) {
             ForEach(posts) { post in
                 NavigationLink(value: post) {
-                    GalleryCell(post: post, liked: taste.isFavorite(post),
+                    GalleryCell(post: post,
+                                imageURL: archive.fileURL(for: post).map(GalleryImageCache.thumbnailURL) ?? post.previewURL,
+                                liked: taste.isFavorite(post),
+                                analyzed: archive.contains(post),
                                 blurred: blurSensitive && post.rating != .safe)
                 }
                 .buttonStyle(.plain)
@@ -179,6 +187,13 @@ struct GalleryRootView: View {
         Link(destination: post.pageURL) {
             Label("\(post.source.title)에서 보기", systemImage: "safari")
         }
+        if archive.contains(post) {
+            Button(role: .destructive) {
+                archive.remove(post)
+            } label: {
+                Label("분석함에서 지우기", systemImage: "trash")
+            }
+        }
     }
 
     @ViewBuilder
@@ -197,14 +212,27 @@ struct GalleryRootView: View {
                 .padding(.vertical, 30)
         } else if visiblePosts.isEmpty {
             ContentUnavailableView {
-                Label(store.feed == .favorites ? "좋아요한 그림이 없어요" : "그림이 없어요",
-                      systemImage: store.feed.symbol)
+                Label(emptyTitle, systemImage: store.feed.symbol)
             } description: {
-                Text(store.feed == .favorites
-                     ? "그림을 길게 누르거나 열어서 ♥를 누르면 여기에 모입니다."
-                     : "다른 태그나 사이트, 등급을 골라 보세요.")
+                Text(emptyDescription)
             }
             .padding(.top, 40)
+        }
+    }
+
+    private var emptyTitle: String {
+        switch store.feed {
+        case .favorites: "좋아요한 그림이 없어요"
+        case .analyzed: "분석한 그림이 없어요"
+        default: "그림이 없어요"
+        }
+    }
+
+    private var emptyDescription: String {
+        switch store.feed {
+        case .favorites: "그림을 길게 누르거나 열어서 ♥를 누르면 여기에 모입니다."
+        case .analyzed: "그림을 열어 AI 코멘트를 받으면 그림과 코멘트가 이 iPad에 저장돼 여기에 모입니다. 인터넷 없이도 볼 수 있어요."
+        default: "다른 태그나 사이트, 등급을 골라 보세요."
         }
     }
 
@@ -259,26 +287,37 @@ struct GalleryRootView: View {
 
 private struct GalleryCell: View {
     let post: GalleryPost
+    let imageURL: URL
     let liked: Bool
+    let analyzed: Bool
     let blurred: Bool
 
     var body: some View {
         Color.clear
             .aspectRatio(0.75, contentMode: .fit)
             .overlay {
-                GalleryRemoteImage(url: post.previewURL)
+                GalleryRemoteImage(url: imageURL)
                     .blur(radius: blurred ? 22 : 0)
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(alignment: .topTrailing) {
-                if liked {
-                    Image(systemName: "heart.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.white)
-                        .padding(6)
-                        .background(.pink, in: Circle())
-                        .padding(6)
+                HStack(spacing: 4) {
+                    if analyzed {
+                        Image(systemName: "text.viewfinder")
+                            .font(.footnote)
+                            .foregroundStyle(.white)
+                            .padding(6)
+                            .background(LAenaModule.gallery.color, in: Circle())
+                    }
+                    if liked {
+                        Image(systemName: "heart.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.white)
+                            .padding(6)
+                            .background(.pink, in: Circle())
+                    }
                 }
+                .padding(6)
             }
             .overlay(alignment: .bottomLeading) {
                 if post.rating != .safe {

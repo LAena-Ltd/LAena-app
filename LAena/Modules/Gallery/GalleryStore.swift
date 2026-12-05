@@ -27,6 +27,7 @@ final class GalleryStore {
     private(set) var recommendationFallback = false
 
     let taste: GalleryTaste
+    let archive: GalleryArchive
 
     private var page = 1
     private var generation = 0
@@ -37,8 +38,9 @@ final class GalleryStore {
         static let rating = "gallery.rating"
     }
 
-    init(taste: GalleryTaste) {
+    init(taste: GalleryTaste, archive: GalleryArchive) {
         self.taste = taste
+        self.archive = archive
         source = GallerySource(rawValue: UserDefaults.standard.string(forKey: Keys.source) ?? "") ?? .yandere
         rating = GalleryRatingFilter(rawValue: UserDefaults.standard.string(forKey: Keys.rating) ?? "") ?? .safe
     }
@@ -72,24 +74,28 @@ final class GalleryStore {
         taste.favorites.filter { rating.allows($0.rating) && !$0.isBlocked }
     }
 
+    /// 분석함 (iPad에 저장된 그림, 최근 저장 순)
+    var analyzedPosts: [GalleryPost] {
+        archive.entries.map(\.post).filter { rating.allows($0.rating) && !$0.isBlocked }
+    }
+
     func submitSearch() {
         activeTags = searchTags
-        if !activeTags.isEmpty, feed == .favorites { feed = .latest }
+        if !activeTags.isEmpty, feed.isLocal { feed = .latest }
         queryVersion += 1
     }
 
     func search(tag: String) {
         searchText = tag
         activeTags = [tag]
-        if feed == .forYou || feed == .favorites { feed = .latest }
+        if feed == .forYou || feed.isLocal { feed = .latest }
         queryVersion += 1
     }
 
     // MARK: 내부
 
     private func loadPage(_ token: Int) async {
-        if feed == .favorites {
-            posts = favoritePosts
+        if feed.isLocal {
             hasMore = false
             return
         }
@@ -116,8 +122,8 @@ final class GalleryStore {
     private func fetch(page: Int) async throws -> [GalleryPost] {
         let tags = activeTags
         switch feed {
-        case .favorites:
-            return favoritePosts
+        case .favorites, .analyzed:
+            return []
         case .latest:
             return try await BooruClient.posts(source, tags: tags, page: page, rating: rating)
         case .popular:

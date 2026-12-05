@@ -20,12 +20,15 @@ struct LAenaApp: App {
     // Gallery
     @State private var galleryTaste: GalleryTaste
     @State private var galleryStore: GalleryStore
+    @State private var galleryArchive: GalleryArchive
     @State private var galleryCaption = GalleryCaptionClient()
 
     init() {
         let taste = GalleryTaste()
+        let archive = GalleryArchive()
         _galleryTaste = State(initialValue: taste)
-        _galleryStore = State(initialValue: GalleryStore(taste: taste))
+        _galleryArchive = State(initialValue: archive)
+        _galleryStore = State(initialValue: GalleryStore(taste: taste, archive: archive))
     }
 
     var body: some Scene {
@@ -40,6 +43,7 @@ struct LAenaApp: App {
                 .environment(galleryTaste)
                 .environment(galleryStore)
                 .environment(galleryCaption)
+                .environment(galleryArchive)
                 .preferredColorScheme(appearance.colorScheme)
         }
     }

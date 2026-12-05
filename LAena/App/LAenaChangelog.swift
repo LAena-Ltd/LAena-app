@@ -21,6 +21,11 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.4.1", date: "2026년 12월 5일", changes: [
+            .init(kind: .new, module: .gallery, text: "분석함: AI 코멘트를 받은 그림을 코멘트와 함께 이 iPad에 저장합니다. 갤러리 위쪽 '분석함'에서 인터넷이나 Mac 없이 다시 볼 수 있어요."),
+            .init(kind: .new, module: .gallery, text: "코멘트를 받으면 자동으로 저장하고(끌 수 있음), 페르소나마다 코멘트를 따로 보관합니다. 원본 화질 저장도 고를 수 있어요."),
+            .init(kind: .new, module: .gallery, text: "분석함에 있는 그림은 목록에 보라색 표시가 붙고, 길게 누르거나 그림 화면의 휴지통으로 지울 수 있습니다."),
+        ]),
         LAenaRelease(version: "1.4", date: "2026년 12월 5일", changes: [
             .init(kind: .new, module: .gallery, text: "일러스트 갤러리를 추가했습니다. yande.re·Konachan·Danbooru 그림을 추천·인기·최신 순으로 봅니다."),
             .init(kind: .new, module: .gallery, text: "♥를 누르면 그 그림의 태그·작가가 취향 점수에 쌓이고, 추천 탭이 점수 높은 태그로 그림을 찾아 순위를 매깁니다. '별로예요'는 숨기고 점수를 내립니다."),

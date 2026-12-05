@@ -88,6 +88,7 @@ enum GalleryFeed: String, CaseIterable, Identifiable, Sendable {
     case popular
     case latest
     case favorites
+    case analyzed
 
     var id: String { rawValue }
 
@@ -97,6 +98,7 @@ enum GalleryFeed: String, CaseIterable, Identifiable, Sendable {
         case .popular: "인기"
         case .latest: "최신"
         case .favorites: "좋아요"
+        case .analyzed: "분석함"
         }
     }
 
@@ -106,8 +108,12 @@ enum GalleryFeed: String, CaseIterable, Identifiable, Sendable {
         case .popular: "flame"
         case .latest: "clock"
         case .favorites: "heart"
+        case .analyzed: "text.viewfinder"
         }
     }
+
+    /// 사이트에서 받지 않고 iPad에 있는 목록
+    var isLocal: Bool { self == .favorites || self == .analyzed }
 }
 
 /// 인기 순위 기간
