@@ -2,14 +2,16 @@ import SwiftMath
 import SwiftUI
 import UIKit
 
-/// AI 응답을 Markdown과 LaTeX 서식이 적용된 네이티브 텍스트로 표시합니다.
+/// 분석과 대화의 Markdown 및 LaTeX를 표시합니다.
 struct GalleryCommentText: View {
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .body) private var mathSize = 17.0
     private let blocks: [GalleryCommentMarkup.Block]
+    private let fillsWidth: Bool
 
-    init(text: String) {
+    init(text: String, fillsWidth: Bool = true) {
         blocks = GalleryCommentMarkup.parse(text)
+        self.fillsWidth = fillsWidth
     }
 
     var body: some View {
@@ -18,7 +20,7 @@ struct GalleryCommentText: View {
                 blockView(blocks[index])
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: .leading)
     }
 
     @ViewBuilder

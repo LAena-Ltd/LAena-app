@@ -79,7 +79,7 @@ Tools/build-check.sh
 
 ## 버전 규칙
 
-`a.b.c.d` (끝의 0은 생략: 1.4.1 = 1.4.1.0). 올릴 때 두 타깃의 `MARKETING_VERSION`과 `CURRENT_PROJECT_VERSION`(+1), `LAenaChangelog`를 같이 고칩니다.
+`a.b.c.d` (끝의 0은 생략: 1.4.1 = 1.4.1.0). 두 타깃의 `MARKETING_VERSION`은 Apple 번들 버전인 `a.b.c`로 두고, 출시할 때마다 `CURRENT_PROJECT_VERSION`(+1)과 `LAenaChangelog`를 갱신합니다. 버그 수정의 `d`는 LAena 앱과 변경 기록에 표시합니다.
 - **a**: 거의 전체가 바뀌는 큰 업데이트
 - **b**: 새 앱(모듈) 추가 — Tiger, PadDesk, Discord Alt, Gallery 같은
 - **c**: 기존 앱 안에 기능 하나 추가

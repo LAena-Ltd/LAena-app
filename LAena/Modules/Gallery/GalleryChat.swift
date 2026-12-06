@@ -194,7 +194,7 @@ struct GalleryChatView: View {
         case .user:
             HStack {
                 Spacer(minLength: 60)
-                Text(message.text)
+                GalleryCommentText(text: message.text, fillsWidth: false)
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)

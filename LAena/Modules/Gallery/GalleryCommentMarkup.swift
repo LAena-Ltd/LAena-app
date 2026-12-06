@@ -22,9 +22,19 @@ struct GalleryCommentMarkup {
         var indent: Int
     }
 
-    private static let syntax = try! NSRegularExpression(pattern: #"""
-        (?m)^[ \t]{0,3}(?<fence>`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}\k<fence>[ \t]*(?=\n|$)|\z)|(?<ticks>`+)[^`]*?\k<ticks>(?!`)|(?<!\\)(?:\\\[(?<bracket>[\s\S]*?)\\\]|(?<!\$)\$\$(?<double>[\s\S]*?)\$\$|\\\((?<paren>[^\n]*?)\\\)|(?<!\$)\$(?![\s$])(?<single>[^$\n]+?)(?<![\s\\])\$(?![\d$]))
-        """#)
+    private static let codePattern = #"""
+        ^[ \t]{0,3}(?<fence>`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}\k<fence>[ \t]*(?=\r?$)|\z)|(?<ticks>`+)[^`]*?\k<ticks>(?!`)
+        """#
+
+    private static let mathFencePattern = #"""
+        ^[ \t]{0,3}(?<mathFence>`{3,}|~{3,})[ \t]*(?i:math|latex|tex)[ \t]*\r?\n(?<fenced>[\s\S]*?)^[ \t]{0,3}\k<mathFence>[ \t]*(?=\r?$)
+        """#
+    private static let mathPattern = #"""
+        (?<!\\)(?:(?<bracketSlash>\\{1,2})\[(?<bracket>[\s\S]*?)\k<bracketSlash>\]|(?<!\$)\$\$(?<double>[\s\S]*?)\$\$|(?<parenSlash>\\{1,2})\((?<paren>(?:[^\r\n]|\r?\n(?!\r?\n))*?)\k<parenSlash>\)|(?<environment>\\begin\{(?<environmentName>align\*?|aligned|gather\*?|gathered|equation\*?|split|cases|[bBpPvV]?matrix)\}[\s\S]*?\\end\{\k<environmentName>\})|(?<!\$)\$(?![\s$])(?<single>[^$\n]+?)(?<![\s\\])\$(?![\d$]))
+        """#
+
+    private static let syntax = try! NSRegularExpression(pattern: "(?m)" + [mathFencePattern, codePattern, mathPattern].joined(separator: "|"))
+    private static let strong = try! NSRegularExpression(pattern: "(?m)" + codePattern + #"|(?<strong>(?<![\\*])(?<stars>\*{2,3})(?![*\s])[^\r\n]+?(?<![\\*\s])\k<stars>(?!\*))"#)
 
     static func parse(_ source: String) -> [Block] {
         let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "")
@@ -33,10 +43,11 @@ struct GalleryCommentMarkup {
         var cursor = source.startIndex
         for match in syntax.matches(in: source, range: NSRange(source.startIndex..., in: source)) {
             guard let matchRange = Range(match.range, in: source) else { continue }
-            for (name, display) in [("bracket", true), ("double", true), ("paren", false), ("single", false)] {
+            for name in ["fenced", "bracket", "double", "environment", "paren", "single"] {
                 guard let content = Range(match.range(withName: name), in: source) else { continue }
-                let latex = source[content].trimmingCharacters(in: .whitespacesAndNewlines)
+                let latex = normalizedMath(String(source[content]), fenced: name == "fenced")
                 guard !latex.isEmpty else { break }
+                let display = name != "paren" && name != "single"
                 let marker = "MATH\(nonce)X\(formulas.count)Z"
                 markdown += source[cursor..<matchRange.lowerBound]
                 markdown += display ? "\n\n\(marker)\n\n" : marker
@@ -46,8 +57,12 @@ struct GalleryCommentMarkup {
             }
         }
         markdown += source[cursor...]
-        guard let parsed = try? AttributedString(markdown: markdown), !parsed.characters.isEmpty else {
+        let (localizedMarkdown, boundary) = koreanEmphasis(in: markdown)
+        guard var parsed = try? AttributedString(markdown: localizedMarkdown), !parsed.characters.isEmpty else {
             return [block(AttributedString(source), intent: nil, formulas: [])]
+        }
+        if let boundary {
+            while let range = parsed.range(of: boundary) { parsed.removeSubrange(range) }
         }
 
         var blocks: [Block] = []
@@ -60,6 +75,52 @@ struct GalleryCommentMarkup {
         }
         blocks.append(block(AttributedString(parsed[start...]), intent: intent, formulas: formulas))
         return blocks
+    }
+
+    private static func koreanEmphasis(in source: String) -> (String, String?) {
+        // 바깥쪽에 구두점을 잠시 넣으면 CommonMark가 한글 조사에 붙은 강조 범위를 인식합니다.
+        var boundary = "⸹⸼⸹"
+        while source.contains(boundary) { boundary += "⸼" }
+        var text = ""
+        var cursor = source.startIndex
+        for match in strong.matches(in: source, range: NSRange(source.startIndex..., in: source)) {
+            guard let range = Range(match.range(withName: "strong"), in: source) else { continue }
+            let left = source[..<range.lowerBound].last.map(isHangul) == true
+            let right = source[range.upperBound...].first.map(isHangul) == true
+            guard left || right else { continue }
+            text += source[cursor..<range.lowerBound]
+            if left { text += boundary }
+            text += source[range]
+            if right { text += boundary }
+            cursor = range.upperBound
+        }
+        guard cursor != source.startIndex else { return (source, nil) }
+        return (text + source[cursor...], boundary)
+    }
+
+    private static func isHangul(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first?.value else { return false }
+        return (0xAC00...0xD7A3).contains(scalar) || (0x1100...0x11FF).contains(scalar)
+    }
+
+    private static func normalizedMath(_ source: String, fenced: Bool) -> String {
+        var latex = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if fenced {
+            for (open, close) in [(#"\["#, #"\]"#), (#"\("#, #"\)"#), ("$$", "$$"), ("$", "$")] {
+                guard latex.hasPrefix(open), latex.hasSuffix(close), latex.count >= open.count + close.count else { continue }
+                latex = String(latex.dropFirst(open.count).dropLast(close.count))
+                break
+            }
+        }
+        for (name, alias) in [("align", "aligned"), ("align*", "aligned"), ("gather*", "gather"), ("gathered", "gather")] {
+            latex = latex.replacingOccurrences(of: "\\begin{\(name)}", with: "\\begin{\(alias)}")
+                .replacingOccurrences(of: "\\end{\(name)}", with: "\\end{\(alias)}")
+        }
+        for name in ["equation", "equation*"] {
+            latex = latex.replacingOccurrences(of: "\\begin{\(name)}", with: "")
+                .replacingOccurrences(of: "\\end{\(name)}", with: "")
+        }
+        return latex.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func block(_ text: AttributedString, intent: PresentationIntent?,

@@ -21,6 +21,9 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.4.12.1", date: "2026년 12월 7일", changes: [
+            .init(kind: .fixed, module: .gallery, text: "그림과 대화에서 질문과 답의 LaTeX 수식을 표시하고, 한글 조사가 붙은 굵은 글씨가 풀리던 문제를 수정했습니다."),
+        ]),
         LAenaRelease(version: "1.4.12", date: "2026년 12월 6일", changes: [
             .init(kind: .new, module: .gallery, text: "그림과 대화: API 직접 분석 결과 밑의 '이 그림에 대해 더 물어보기'로 Gemini와 이어서 대화합니다. 보낼 때마다 그림과 지난 대화를 함께 보내서 앞의 맥락을 기억해요."),
             .init(kind: .new, module: .gallery, text: "대화는 그림과 함께 분석함에 저장되고, 다시 열면 이어서 할 수 있습니다. 대화가 있는 그림은 목록에 말풍선 표시가 붙어요."),
@@ -113,7 +116,9 @@ enum LAenaChangelog {
     ]
 
     static var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let bundleVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        if let latest = releases.first?.version, latest.hasPrefix(bundleVersion + ".") { return latest }
+        return bundleVersion
     }
 
     /// 마지막으로 "새로운 기능"을 본 버전

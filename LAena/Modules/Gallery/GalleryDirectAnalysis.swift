@@ -196,7 +196,7 @@ enum GalleryDirectAnalysis {
             throw Failure.refused
         }
         let answer = candidate?.content?.parts?.filter { $0.thought != true } ?? []
-        let text = answer.compactMap(\.text).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = answer.compactMap(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw Failure.empty }
         return Reply(text: text, signature: answer.compactMap(\.thoughtSignature).last)
     }
