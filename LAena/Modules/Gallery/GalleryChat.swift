@@ -296,9 +296,9 @@ struct GalleryChatView: View {
             pending = nil
         }
         // 대화는 분석함의 그림 항목에 저장되므로, 처음이면 그림과 분석 결과부터 분석함에 넣음
-        if !archive.contains(post) {
+        if archive.comment(for: post, persona: analysis.persona) == nil {
             await archive.save(post, comment: analysis)
-            guard archive.contains(post) else {
+            guard archive.comment(for: post, persona: analysis.persona) != nil else {
                 problem = archive.lastError ?? "그림을 분석함에 저장하지 못해 대화를 시작할 수 없습니다."
                 draft = question
                 return
@@ -363,22 +363,26 @@ struct GalleryChatView: View {
 /// 직접 분석·대화에 쓸 페르소나를 바로 바꾸는 메뉴
 struct GalleryPersonaMenu: View {
     @Binding var showManager: Bool
+    var savedSelection: Binding<String>? = nil
+    var choices: [PersonaInfo]? = nil
     @Environment(GalleryCaptionClient.self) private var caption
 
     var body: some View {
+        let selection = savedSelection ?? Binding(get: { caption.directPersonaID }, set: { caption.directPersonaID = $0 })
+        let entries = choices ?? caption.directPersonas.map { PersonaInfo(id: $0.id, name: $0.name) }
+        let name = entries.first(where: { $0.id == selection.wrappedValue })?.name ?? caption.directPersona.name
         Menu {
-            Picker("페르소나", selection: Binding(get: { caption.directPersonaID },
-                                              set: { caption.directPersonaID = $0 })) {
-                ForEach(caption.directPersonas) { persona in
+            Picker("페르소나", selection: selection) {
+                ForEach(entries) { persona in
                     Text(persona.name).tag(persona.id)
                 }
             }
             Divider()
             Button("페르소나 관리…", systemImage: "slider.horizontal.3") { showManager = true }
         } label: {
-            Label(caption.directPersona.name, systemImage: "theatermasks")
+            Label(name, systemImage: "theatermasks")
                 .labelStyle(.titleAndIcon)
         }
-        .accessibilityLabel("페르소나: \(caption.directPersona.name)")
+        .accessibilityLabel("페르소나: \(name)")
     }
 }

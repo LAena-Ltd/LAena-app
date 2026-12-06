@@ -35,7 +35,7 @@ final class GalleryQueue {
             switch kind {
             case .persona(let id): id
             case .translate: GalleryCommentSelection.translateID
-            case .direct: GalleryCommentSelection.directID
+            case .direct(let options): GalleryCommentSelection.direct(options.persona.id).archiveKey
             }
         }
 
@@ -81,10 +81,13 @@ final class GalleryQueue {
     /// 지금 고른 종류로 대기열에 넣음. 이미 들어 있거나 분석함에 있으면 넣지 않음
     @discardableResult
     func add(_ post: GalleryPost, selection: GalleryCommentSelection? = nil) -> Bool {
-        let kind: Job.Kind = switch selection ?? caption.selection {
-        case .persona(let id): .persona(id)
-        case .translate: .translate
-        case .direct: .direct(caption.directOptions)
+        let kind: Job.Kind
+        switch selection ?? caption.selection {
+        case .persona(let id): kind = .persona(id)
+        case .translate: kind = .translate
+        case .direct(let id):
+            guard let persona = caption.directPersonas.first(where: { $0.id == id }) else { return false }
+            kind = .direct(.init(model: caption.directModel, persona: persona))
         }
         let job = Job(post: post, kind: kind)
         guard (!job.isDirect || caption.hasDirectAPIKey),

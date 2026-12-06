@@ -209,14 +209,15 @@ private struct GalleryCommentSection: View {
     @Environment(GalleryQueue.self) private var queue
     @Environment(TigerHostBrowser.self) private var tiger
 
-    /// Mac에서 방금 받은 코멘트 (또는 번역)
-    @State private var fetched: PersonaResult?
+    /// 이 화면에서 받은 결과. 자동 저장을 꺼도 페르소나 사이를 오가며 확인할 수 있습니다.
+    @State private var fetched: [String: PersonaResult] = [:]
     @State private var working = false
     @State private var problem: String?
     @State private var started: Date?
     @State private var showSettings = false
     @State private var showPersonas = false
     @State private var selectedComment: GalleryCommentSelection?
+    @State private var personaBeforeSettings: String?
 
     /// 번역 기다리는 영어 설명
     private struct PendingTranslation {
@@ -235,6 +236,26 @@ private struct GalleryCommentSection: View {
 
     private var savedPersonaIDs: [String] {
         savedKeys.filter { GalleryCommentSelection(archiveKey: $0).kind == .persona }
+    }
+
+    private var directPersonas: [PersonaInfo] {
+        let live = caption.directPersonas.map {
+            PersonaInfo(id: GalleryCommentSelection.direct($0.id).archiveKey, name: $0.name)
+        }
+        let liveKeys = Set(live.map(\.id))
+        let archived = Set(savedKeys).union(fetched.keys).sorted().compactMap { key -> PersonaInfo? in
+            guard !liveKeys.contains(key), GalleryCommentSelection(archiveKey: key).kind == .direct else { return nil }
+            let result = fetched[key] ?? archive.comment(for: post, persona: key)
+            let name = result?.analysisPersona.map { "\($0) (기존 분석)" } ?? "기존 분석"
+            return PersonaInfo(id: key, name: name)
+        }
+        return live + archived
+    }
+
+    private var directOptions: GalleryDirectAnalysis.Options? {
+        guard case .direct(let id?) = selection,
+              let persona = caption.directPersonas.first(where: { $0.id == id }) else { return nil }
+        return .init(model: caption.directModel, persona: persona)
     }
 
     private var selection: GalleryCommentSelection {
@@ -261,10 +282,16 @@ private struct GalleryCommentSection: View {
         caption.selection = value
     }
 
+    private func applyPersonaFromSettings() {
+        defer { personaBeforeSettings = nil }
+        guard selection.kind == .direct,
+              let previous = personaBeforeSettings, previous != caption.directPersonaID else { return }
+        select(.direct(caption.directPersona.id))
+    }
+
     /// 탭과 같은 종류의 결과만 표시합니다.
     private var result: PersonaResult? {
-        if let fetched, fetched.persona == selection.archiveKey { return fetched }
-        return archive.comment(for: post, persona: selection.archiveKey)
+        fetched[selection.archiveKey] ?? archive.comment(for: post, persona: selection.archiveKey)
     }
 
     private var lookupID: String {
@@ -287,10 +314,17 @@ private struct GalleryCommentSection: View {
                     .pickerStyle(.menu)
                     .disabled(working)
                 } else if selection.kind == .direct {
-                    GalleryPersonaMenu(showManager: $showPersonas)
+                    GalleryPersonaMenu(
+                        showManager: Binding(get: { showPersonas }, set: { show in
+                            if show { personaBeforeSettings = caption.directPersonaID }
+                            showPersonas = show
+                        }),
+                        savedSelection: Binding(get: { selection.archiveKey }, set: { select(.init(archiveKey: $0)) }),
+                        choices: directPersonas)
                         .font(.subheadline)
                         .disabled(working)
                     Button {
+                        personaBeforeSettings = caption.directPersonaID
                         showSettings = true
                     } label: {
                         Label("직접 분석 설정", systemImage: "gearshape")
@@ -301,8 +335,10 @@ private struct GalleryCommentSection: View {
             }
 
             Picker("코멘트 종류", selection: Binding(get: { selection.kind }, set: { kind in
-                let preferred = GalleryCommentSelection(kind: kind, personaID: caption.personaID)
-                select(kind == .persona && fromArchive ? preferred.preferringSaved(savedPersonaIDs) : preferred)
+                let preferred = GalleryCommentSelection(kind: kind, personaID: caption.personaID,
+                                                        directPersonaID: caption.directPersona.id)
+                let sameKindKeys = savedKeys.filter { GalleryCommentSelection(archiveKey: $0).kind == kind }
+                select(fromArchive ? preferred.preferringSaved(sameKindKeys) : preferred)
             })) {
                 ForEach(GalleryCommentSelection.Kind.allCases) { Text($0.title).tag($0) }
             }
@@ -312,17 +348,20 @@ private struct GalleryCommentSection: View {
             if let result {
                 resultView(result)
             }
-            if selection.kind == .direct {
+            if directOptions != nil {
                 if caption.hasDirectAPIKey || working {
                     askView(service: "Gemini", hasResult: result != nil)
                 } else {
                     Text("API 직접 분석을 사용하려면 이 iPad에 Gemini API 키를 등록하세요.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    Button("갤러리 설정 열기") { showSettings = true }
+                    Button("갤러리 설정 열기") {
+                        personaBeforeSettings = caption.directPersonaID
+                        showSettings = true
+                    }
                         .laenaGlassButton()
                 }
-            } else if result == nil {
+            } else if selection.kind != .direct, result == nil {
                 switch caption.host {
                 case .searching:
                     Text("이미지 분석을 켠 Mac을 찾는 중…")
@@ -347,10 +386,10 @@ private struct GalleryCommentSection: View {
         .translationTask(translation) { session in
             await translate(using: session)
         }
-        .sheet(isPresented: $showSettings) {
+        .sheet(isPresented: $showSettings, onDismiss: applyPersonaFromSettings) {
             GallerySettingsView().galleryLockCover()
         }
-        .sheet(isPresented: $showPersonas) {
+        .sheet(isPresented: $showPersonas, onDismiss: applyPersonaFromSettings) {
             NavigationStack { GalleryPersonaListView() }
                 .galleryLockCover()
         }
@@ -359,16 +398,15 @@ private struct GalleryCommentSection: View {
         }
         .task(id: lookupID) {
             guard !working else { return }
-            fetched = nil
             problem = nil
             let requested = selection
-            guard !fromArchive, archive.comment(for: post, persona: requested.archiveKey) == nil else { return }
+            guard !fromArchive, result == nil else { return }
             // Mac에 이미 만든 설명이 있으면 모델을 켜지 않고 바로 보여 줌
             switch requested {
             case .persona(let id):
                 guard let saved = try? await caption.comment(for: post, persona: id, onlySaved: true),
                       !Task.isCancelled, requested == selection, !working else { return }
-                fetched = saved
+                fetched[saved.persona] = saved
                 // 분석함에 있는 그림이면 이 코멘트도 같이 보관 (그림은 다시 받지 않음)
                 if archive.contains(post) { await archive.save(post, comment: saved) }
             case .translate:
@@ -412,7 +450,7 @@ private struct GalleryCommentSection: View {
                 refused: false,
                 cached: job.english.cached,
                 seconds: Date().timeIntervalSince(job.started))
-            fetched = translated
+            fetched[translated.persona] = translated
             if job.save { await archive.save(post, comment: translated) }
         } catch {
             problem = "번역하지 못했습니다. 설정 › 앱 › 번역에서 한국어·영어를 받아 두었는지 확인하세요. (\(error.localizedDescription))"
@@ -439,7 +477,7 @@ private struct GalleryCommentSection: View {
             }
             archiveRow(result)
                 .padding(.top, 4)
-            if result.persona == GalleryCommentSelection.directID, !working {
+            if GalleryCommentSelection(archiveKey: result.persona).kind == .direct, !working {
                 // 분석에 이어 이 그림을 두고 대화 (분석함에 저장)
                 GalleryChatEntry(post: post, analysis: result)
                     .padding(.top, 4)
@@ -457,7 +495,7 @@ private struct GalleryCommentSection: View {
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
-        } else if result.persona == GalleryCommentSelection.directID ? saved == result : saved != nil {
+        } else if GalleryCommentSelection(archiveKey: result.persona).kind == .direct ? saved == result : saved != nil {
             Label("분석함에 저장됨 · 이 iPad", systemImage: "checkmark.circle.fill")
                 .font(.subheadline)
                 .foregroundStyle(.green)
@@ -551,7 +589,8 @@ private struct GalleryCommentSection: View {
         case .translate:
             return "\(service)의 로컬 모델이 그림을 영어로 자세히 설명하고, 이 iPad가 그대로 한국어로 번역합니다. 외부 AI를 거치지 않아 거절이나 순화가 없습니다. 처음 한 번은 번역 언어를 내려받을지 묻습니다." + save
         case .direct:
-            return "\(caption.directModel.title) · \(caption.directPersona.name). 이 iPad가 그림을 Gemini에 보냅니다. 유료 프로젝트는 사용량에 따라 과금됩니다." + save
+            let name = directOptions?.persona.name ?? caption.directPersona.name
+            return "\(caption.directModel.title) · \(name). 이 iPad가 그림을 Gemini에 보냅니다. 유료 프로젝트는 사용량에 따라 과금됩니다." + save
         }
     }
 
@@ -566,8 +605,12 @@ private struct GalleryCommentSection: View {
             case .persona(let id):
                 comment = try await caption.comment(for: post, persona: id)
             case .direct:
+                guard let directOptions else {
+                    working = false
+                    return
+                }
                 comment = try await caption.directAnalysis(for: post, localImage: archive.fileURL(for: post),
-                                                           options: caption.directOptions)
+                                                           options: directOptions)
             case .translate:
                 guard let english = try await caption.caption(for: post, mode: .long) else {
                     working = false
@@ -577,9 +620,9 @@ private struct GalleryCommentSection: View {
                 requestTranslation(english, save: archive.autoSave)
                 return
             }
-            fetched = comment
-            if let comment, archive.autoSave {
-                await archive.save(post, comment: comment)
+            if let comment {
+                fetched[comment.persona] = comment
+                if archive.autoSave { await archive.save(post, comment: comment) }
             }
             working = false
         } catch {
@@ -593,7 +636,7 @@ private struct GalleryCommentSection: View {
         if result.persona == GalleryCommentSelection.translateID {
             return "번역만 · 이 iPad에서 번역 · " + (result.cached ? "저장된 설명" : String(format: "%.0f초", result.seconds))
         }
-        if result.persona == GalleryCommentSelection.directID {
+        if GalleryCommentSelection(archiveKey: result.persona).kind == .direct {
             return [result.analysisModel ?? "Gemini", result.analysisPersona, String(format: "%.0f초", result.seconds)]
                 .compactMap { $0 }.joined(separator: " · ")
         }

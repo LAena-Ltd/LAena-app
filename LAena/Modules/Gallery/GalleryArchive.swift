@@ -9,7 +9,7 @@ import Observation
 final class GalleryArchive {
     struct Entry: Codable, Identifiable {
         var post: GalleryPost
-        /// 페르소나 id → 코멘트
+        /// 분석 종류와 페르소나를 포함한 보관 열쇠 → 코멘트
         var comments: [String: PersonaResult]
         /// 폴더 안 그림 파일 이름
         var fileName: String
@@ -26,6 +26,7 @@ final class GalleryArchive {
     /// 지금 그림을 받는 중인 post id
     private(set) var saving: Set<String> = []
     private(set) var lastError: String?
+    @ObservationIgnored private var firstSaves: [String: Task<Void, Never>] = [:]
 
     /// 코멘트를 받으면 바로 분석함에 저장
     var autoSave: Bool {
@@ -41,17 +42,15 @@ final class GalleryArchive {
         static let original = "gallery.archive.original"
     }
 
-    let folder: URL = {
-        let folder = URL.applicationSupportDirectory
-            .appending(path: "Gallery", directoryHint: .isDirectory)
-            .appending(path: "Analyzed", directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder
-    }()
+    let folder: URL
 
     private var indexURL: URL { folder.appending(path: "index.json") }
 
-    init() {
+    init(folder: URL = URL.applicationSupportDirectory
+        .appending(path: "Gallery", directoryHint: .isDirectory)
+        .appending(path: "Analyzed", directoryHint: .isDirectory)) {
+        self.folder = folder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         autoSave = UserDefaults.standard.object(forKey: Keys.auto) as? Bool ?? true
         saveOriginal = UserDefaults.standard.object(forKey: Keys.original) as? Bool ?? false
         if let data = try? Data(contentsOf: indexURL),
@@ -98,16 +97,29 @@ final class GalleryArchive {
 
     /// 코멘트와 그림을 저장. 이미 있으면 코멘트만 더함 (페르소나별로 하나씩)
     func save(_ post: GalleryPost, comment: PersonaResult) async {
-        if let index = entries.firstIndex(where: { $0.id == post.id }) {
-            entries[index].comments[comment.persona] = comment
-            writeIndex()
+        if addSavedComment(comment, for: post) { return }
+        if let first = firstSaves[post.id] {
+            await first.value
+            _ = addSavedComment(comment, for: post)
             return
         }
-        guard !saving.contains(post.id) else { return }
         saving.insert(post.id)
-        defer { saving.remove(post.id) }
         lastError = nil
+        let first = Task { await saveNewPost(post, comment: comment) }
+        firstSaves[post.id] = first
+        await first.value
+        firstSaves[post.id] = nil
+        saving.remove(post.id)
+    }
 
+    private func addSavedComment(_ comment: PersonaResult, for post: GalleryPost) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == post.id }) else { return false }
+        entries[index].comments[comment.persona] = comment
+        writeIndex()
+        return true
+    }
+
+    private func saveNewPost(_ post: GalleryPost, comment: PersonaResult) async {
         let source = saveOriginal ? post.fileURL : post.sampleURL
         do {
             let (data, response) = try await BooruClient.session.data(from: source)
@@ -118,13 +130,8 @@ final class GalleryArchive {
             let name = "\(post.source.rawValue)-\(post.postID).\(ext)"
             try data.write(to: folder.appending(path: name), options: .atomic)
 
-            // 받는 동안 다른 코멘트가 먼저 저장됐을 수도 있음
-            if let index = entries.firstIndex(where: { $0.id == post.id }) {
-                entries[index].comments[comment.persona] = comment
-            } else {
-                entries.insert(Entry(post: post, comments: [comment.persona: comment], fileName: name,
-                                     savedAt: .now, bytes: data.count), at: 0)
-            }
+            entries.insert(Entry(post: post, comments: [comment.persona: comment], fileName: name,
+                                 savedAt: .now, bytes: data.count), at: 0)
             writeIndex()
         } catch {
             if (error as? URLError)?.code == .cancelled { return }

@@ -242,7 +242,7 @@ struct GalleryRootView: View {
 
     @ViewBuilder
     private func menu(for post: GalleryPost) -> some View {
-        if queue.isQueued(post) {
+        if queue.activeJob(for: post, archiveKey: caption.selection.archiveKey) != nil {
             Label("분석 대기열에 있음", systemImage: "tray.full")
         } else {
             Button {

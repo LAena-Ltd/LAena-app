@@ -29,9 +29,10 @@ final class GalleryCaptionClient {
     }
 
     var selection: GalleryCommentSelection {
-        get { GalleryCommentSelection(kind: kind, personaID: personaID) }
+        get { GalleryCommentSelection(kind: kind, personaID: personaID, directPersonaID: directPersona.id) }
         set {
             if case .persona(let id) = newValue { personaID = id }
+            if case .direct(let id?) = newValue, directPersonas.contains(where: { $0.id == id }) { directPersonaID = id }
             kind = newValue.kind
         }
     }
@@ -192,7 +193,8 @@ final class GalleryCaptionClient {
         }
         let started = Date()
         let text = try await GalleryDirectAnalysis.analyze(post, localImage: localImage, key: key, options: options)
-        return PersonaResult(key: post.id, persona: GalleryCommentSelection.directID, text: text, caption: "",
+        return PersonaResult(key: post.id, persona: GalleryCommentSelection.direct(options.persona.id).archiveKey,
+                             text: text, caption: "",
                              provider: .gemini, refused: false, cached: false,
                              seconds: Date().timeIntervalSince(started),
                              analysisModel: options.model.title, analysisPersona: options.persona.name)
