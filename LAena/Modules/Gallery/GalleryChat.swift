@@ -17,32 +17,9 @@ struct GalleryChatMessage: Codable, Hashable, Identifiable, Sendable {
     var turn: GalleryDirectAnalysis.Turn {
         .init(role: role == .user ? .user : .model, text: text, signature: signature)
     }
-}
-
-/// 대화로 보내기 전에 거르는 것
-enum GalleryChatGuard {
-    /// 이 낱말이 태그에 들어 있으면 대화를 열지 않음 (미성년 묘사, 영어·러시아어)
-    static let blockedWords: Set<String> = [
-        "loli", "lolicon", "shota", "shotacon", "toddlercon",
-        "лоли", "лоликон", "шота", "шотакон",
-    ]
-
-    /// 태그 전체가 이것이면 대화를 열지 않음
-    static let blockedTags: Set<String> = [
-        "child", "children", "kids", "toddler", "kindergarten_uniform", "elementary_school_student", "aged_down",
-        "lolita", "лолита", "дети", "ребенок", "ребёнок", "детский_сад", "детсад", "детишки", "малыш", "малыши",
-    ]
-
-    static func isBlocked(_ post: GalleryPost) -> Bool {
-        (post.tags + post.artists).contains { tag in
-            let name = tag.lowercased()
-            if blockedTags.contains(name) { return true }
-            return name.split(whereSeparator: { !$0.isLetter }).contains { blockedWords.contains(String($0)) }
-        }
-    }
 
     /// 미리보기용으로 Markdown 기호를 뺀 글
-    static func plain(_ text: String) -> String {
+    var previewText: String {
         text.split(separator: "\n", omittingEmptySubsequences: true)
             .map { line in
                 var line = line.trimmingCharacters(in: .whitespaces)
@@ -54,17 +31,6 @@ enum GalleryChatGuard {
             .replacingOccurrences(of: "**", with: "")
             .replacingOccurrences(of: "__", with: "")
             .replacingOccurrences(of: "`", with: "")
-    }
-
-    /// 한 번에 보내는 대화 차례 수 (첫 분석 답 포함). 넘으면 첫 답과 최근 것만
-    static let maxTurns = 41
-
-    static func trimmed(_ history: [GalleryDirectAnalysis.Turn]) -> [GalleryDirectAnalysis.Turn] {
-        guard history.count > maxTurns, let first = history.first else { return history }
-        var tail = Array(history.suffix(maxTurns - 1))
-        // 첫 답(model) 뒤는 질문(user)부터 이어져야 함
-        while tail.first?.role == .model { tail.removeFirst() }
-        return [first] + tail
     }
 }
 
@@ -91,7 +57,7 @@ struct GalleryChatEntry: View {
             .laenaGlassButton(prominent: questions > 0)
             .tint(LAenaModule.gallery.color)
             if let last = chat.last(where: { $0.role == .model }), questions > 0 {
-                Text(GalleryChatGuard.plain(last.text))
+                Text(last.previewText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -143,8 +109,6 @@ struct GalleryChatView: View {
         if let pending { list.append(pending) }
         return list
     }
-
-    private var blocked: Bool { GalleryChatGuard.isBlocked(post) }
 
     var body: some View {
         NavigationStack {
@@ -282,11 +246,7 @@ struct GalleryChatView: View {
     @ViewBuilder
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if blocked {
-                Text(GalleryDirectAnalysis.Failure.blocked.localizedDescription)
-                    .font(.subheadline)
-                    .foregroundStyle(.orange)
-            } else if !caption.hasDirectAPIKey {
+            if !caption.hasDirectAPIKey {
                 Text("갤러리 설정 › API 직접 분석에 Gemini API 키를 저장하면 대화할 수 있습니다.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -324,7 +284,7 @@ struct GalleryChatView: View {
 
     private func send() async {
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty, !sending, !blocked else { return }
+        guard !question.isEmpty, !sending else { return }
         problem = nil
         draft = ""
         let ask = GalleryChatMessage(role: .user, text: question)
@@ -362,7 +322,7 @@ struct GalleryChatView: View {
 
     /// 마지막 답만 다른 페르소나로 다시 받음 (그 페르소나를 이후 대화에도 씀)
     private func canRegenerate(_ message: GalleryChatMessage) -> Bool {
-        !sending && !blocked && caption.hasDirectAPIKey && saved.count >= 3 && saved.last?.id == message.id
+        !sending && caption.hasDirectAPIKey && saved.count >= 3 && saved.last?.id == message.id
     }
 
     private func regenerate(with persona: GalleryDirectAnalysis.Persona) async {

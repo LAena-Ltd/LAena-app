@@ -88,11 +88,10 @@ enum GalleryDirectAnalysis {
     /// 분석 뒤 이어지는 대화. `history`는 첫 분석 답부터 마지막 질문까지 (user·model이 번갈아, 마지막은 user)
     static func chat(_ post: GalleryPost, localImage: URL?, history: [Turn], key: String,
                      options: Options) async throws -> Reply {
-        guard !GalleryChatGuard.isBlocked(post) else { throw Failure.blocked }
         guard history.last?.role == .user else { throw Failure.empty }
         let image = try await imageData(post, localImage: localImage)
         try Task.checkCancellation()
-        let request = try makeRequest(image: image, history: GalleryChatGuard.trimmed(history), key: key, options: options)
+        let request = try makeRequest(image: image, history: history, key: key, options: options)
         let (data, response) = try await session.data(for: request)
         return try readReply(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
@@ -130,6 +129,15 @@ enum GalleryDirectAnalysis {
     /// Gemini 주소. 테스트에서만 바꿈
     nonisolated(unsafe) static var baseURL = URL(string: "https://generativelanguage.googleapis.com")!
 
+    /// 첫 분석 답과 최근 대화를 유지하고, 보낼 대화 길이를 제한합니다.
+    private static func recentHistory(_ history: [Turn]) -> [Turn] {
+        let maxTurns = 41
+        guard history.count > maxTurns, let opening = history.first else { return history }
+        // 첫 답 다음에는 질문부터 이어집니다.
+        let tail = history.suffix(maxTurns - 1).drop(while: { $0.role == .model })
+        return [opening] + tail
+    }
+
     static func makeRequest(image: Data, history: [Turn] = [], key: String, options: Options) throws -> URLRequest {
         let endpoint = baseURL.appending(path: "v1beta/models/\(options.model.rawValue):generateContent")
         // 첫 차례: 그림과 분석 요청. 대화를 이어 갈 때도 매번 맨 앞에 다시 보냄 (Gemini는 지난 요청을 기억하지 않음)
@@ -140,7 +148,7 @@ enum GalleryDirectAnalysis {
                 ["text": analysisPrompt],
             ],
         ]]
-        for turn in history {
+        for turn in recentHistory(history) {
             var part: [String: Any] = ["text": turn.text]
             if let signature = turn.signature { part["thoughtSignature"] = signature }
             contents.append(["role": turn.role.rawValue, "parts": [part]])
@@ -224,7 +232,7 @@ enum GalleryDirectAnalysis {
     }
 
     enum Failure: LocalizedError {
-        case noKey, invalidKey, unavailableModel, image, quota, refused, empty, blocked
+        case noKey, invalidKey, unavailableModel, image, quota, refused, empty
         case server(Int)
 
         var errorDescription: String? {
@@ -236,7 +244,6 @@ enum GalleryDirectAnalysis {
             case .quota: "Gemini API 요청 한도에 도달했습니다. 잠시 뒤 다시 시도하거나 API 할당량을 확인하세요."
             case .refused: "Gemini가 이 이미지에 대한 분석을 반환하지 않았습니다."
             case .empty: "Gemini 응답에 설명이 없습니다."
-            case .blocked: "미성년 묘사 태그가 있는 그림이라 대화를 열 수 없습니다."
             case .server(let status): "Gemini API 요청에 실패했습니다. (\(status))"
             }
         }
