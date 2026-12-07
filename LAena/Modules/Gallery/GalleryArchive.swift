@@ -15,10 +15,26 @@ final class GalleryArchive {
         var fileName: String
         var savedAt: Date
         var bytes: Int
-        /// API 직접 분석에 이어 나눈 대화 (첫 분석 답부터). 없으면 nil
+        /// 이전 버전에서 그림마다 하나씩 보관하던 대화
         var chat: [GalleryChatMessage]? = nil
+        var chatsByAnalysis: [String: [GalleryChatMessage]]? = nil
 
         var id: String { post.id }
+
+        mutating func migrateChat() {
+            guard let chat, let opening = chat.first else { return }
+            let keys = comments.keys.sorted().filter { GalleryCommentSelection(archiveKey: $0).kind == .direct }
+            let key = keys.first { comments[$0]?.text == opening.text && comments[$0]?.analysisPersona == opening.persona }
+                ?? keys.first { comments[$0]?.text == opening.text }
+                ?? keys.first { comments[$0]?.analysisPersona == opening.persona }
+                ?? keys.first
+            guard let key else { return }
+            var conversations = chatsByAnalysis ?? [:]
+            guard conversations[key] == nil else { return }
+            conversations[key] = chat
+            chatsByAnalysis = conversations
+            self.chat = nil
+        }
     }
 
     /// 최근에 저장한 것부터
@@ -57,6 +73,7 @@ final class GalleryArchive {
            let saved = try? JSONDecoder().decode([Entry].self, from: data) {
             // 파일이 지워진 항목은 버림
             entries = saved.filter { FileManager.default.fileExists(atPath: folder.appending(path: $0.fileName).path) }
+            for index in entries.indices { entries[index].migrateChat() }
         }
     }
 
@@ -81,15 +98,21 @@ final class GalleryArchive {
 
     var totalBytes: Int { entries.reduce(0) { $0 + $1.bytes } }
 
-    /// 이 그림을 두고 나눈 대화 (분석함에 없으면 빈 목록)
-    func chat(for post: GalleryPost) -> [GalleryChatMessage] {
-        entry(for: post)?.chat ?? []
+    func hasChat(for post: GalleryPost) -> Bool {
+        guard let entry = entry(for: post) else { return false }
+        return entry.chatsByAnalysis?.values.contains { !$0.isEmpty } == true || entry.chat?.isEmpty == false
     }
 
-    /// 대화를 통째로 저장. 그림이 분석함에 있어야 함
-    func setChat(_ messages: [GalleryChatMessage], for post: GalleryPost) {
-        guard let index = entries.firstIndex(where: { $0.id == post.id }) else { return }
-        entries[index].chat = messages.isEmpty ? nil : messages
+    func chat(for post: GalleryPost, analysisKey: String) -> [GalleryChatMessage] {
+        entry(for: post)?.chatsByAnalysis?[analysisKey] ?? []
+    }
+
+    func setChat(_ messages: [GalleryChatMessage], for post: GalleryPost, analysisKey: String) {
+        guard let index = entries.firstIndex(where: { $0.id == post.id }),
+              entries[index].comments[analysisKey] != nil else { return }
+        var conversations = entries[index].chatsByAnalysis ?? [:]
+        conversations[analysisKey] = messages.isEmpty ? nil : messages
+        entries[index].chatsByAnalysis = conversations.isEmpty ? nil : conversations
         writeIndex()
     }
 

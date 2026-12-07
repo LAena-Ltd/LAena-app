@@ -21,6 +21,9 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.4.12.3", date: "2026년 12월 7일", changes: [
+            .init(kind: .fixed, module: .gallery, text: "같은 사진의 이어 묻기 대화도 페르소나별로 따로 열고 저장합니다."),
+        ]),
         LAenaRelease(version: "1.4.12.2", date: "2026년 12월 7일", changes: [
             .init(kind: .fixed, module: .gallery, text: "API 직접 분석 결과를 페르소나별로 보관합니다. 사진에서 페르소나를 바꾸면 그 페르소나로 저장한 결과를 다시 볼 수 있어요."),
         ]),

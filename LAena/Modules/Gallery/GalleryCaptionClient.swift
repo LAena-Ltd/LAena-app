@@ -59,10 +59,6 @@ final class GalleryCaptionClient {
         set { directPersonaID = newValue.id }
     }
 
-    var directOptions: GalleryDirectAnalysis.Options {
-        .init(model: directModel, persona: directPersona)
-    }
-
     /// 새로 만들거나 고친 페르소나 저장 (기본 셋은 고치지 않음)
     func upsertDirectPersona(_ persona: GalleryDirectAnalysis.Persona) {
         guard !persona.isBuiltIn else { return }

@@ -225,7 +225,7 @@ struct GalleryRootView: View {
                                 imageURL: archive.fileURL(for: post).map(GalleryImageCache.thumbnailURL) ?? post.previewURL,
                                 liked: taste.isFavorite(post),
                                 analyzed: archive.contains(post),
-                                chatted: !archive.chat(for: post).isEmpty,
+                                chatted: archive.hasChat(for: post),
                                 queued: queue.isQueued(post),
                                 blurred: blurSensitive && post.rating != .safe)
                 }

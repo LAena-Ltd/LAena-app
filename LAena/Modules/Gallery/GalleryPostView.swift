@@ -480,6 +480,7 @@ private struct GalleryCommentSection: View {
             if GalleryCommentSelection(archiveKey: result.persona).kind == .direct, !working {
                 // 분석에 이어 이 그림을 두고 대화 (분석함에 저장)
                 GalleryChatEntry(post: post, analysis: result)
+                    .id(result.persona)
                     .padding(.top, 4)
             }
         }

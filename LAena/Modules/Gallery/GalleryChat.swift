@@ -45,7 +45,7 @@ struct GalleryChatEntry: View {
     @State private var showChat = false
 
     var body: some View {
-        let chat = archive.chat(for: post)
+        let chat = archive.chat(for: post, analysisKey: analysis.persona)
         let questions = chat.filter { $0.role == .user }.count
         VStack(alignment: .leading, spacing: 6) {
             Button {
@@ -73,7 +73,7 @@ struct GalleryChatEntry: View {
 // MARK: - 대화 화면
 
 /// 그림을 두고 Gemini와 이어서 대화. 보낼 때마다 그림과 지난 대화를 모두 함께 보내서 맥락을 기억하고,
-/// 대화는 그림과 함께 분석함(이 iPad)에 저장됩니다. 페르소나는 말마다 바꿀 수 있어요.
+/// 대화는 분석 결과의 페르소나별로 저장됩니다.
 struct GalleryChatView: View {
     let post: GalleryPost
 
@@ -91,7 +91,6 @@ struct GalleryChatView: View {
     @State private var sentAt: Date?
     @State private var problem: String?
     @State private var confirmClear = false
-    @State private var showPersonas = false
     @FocusState private var composing: Bool
 
     init(post: GalleryPost, analysis: PersonaResult) {
@@ -101,7 +100,20 @@ struct GalleryChatView: View {
             role: .model, text: analysis.text, model: analysis.analysisModel, persona: analysis.analysisPersona))
     }
 
-    private var saved: [GalleryChatMessage] { archive.chat(for: post) }
+    private var saved: [GalleryChatMessage] { archive.chat(for: post, analysisKey: analysis.persona) }
+
+    private var persona: GalleryDirectAnalysis.Persona? {
+        switch GalleryCommentSelection(archiveKey: analysis.persona) {
+        case .direct(let id?): return caption.directPersonas.first { $0.id == id }
+        case .direct(nil):
+            guard let name = analysis.analysisPersona else { return .neutral }
+            let matches = caption.directPersonas.filter { $0.name == name }
+            return matches.count == 1 ? matches.first : nil
+        default: return nil
+        }
+    }
+
+    private var personaName: String { persona?.name ?? analysis.analysisPersona ?? "기존 분석" }
 
     /// 화면의 대화: 저장된 대화(없으면 분석 답 하나) + 보내는 중인 질문
     private var messages: [GalleryChatMessage] {
@@ -137,15 +149,13 @@ struct GalleryChatView: View {
                 .onChange(of: sending) { scrollToEnd(proxy) }
             }
             .safeAreaInset(edge: .bottom) { composer }
-            .navigationTitle("그림과 대화")
+            .navigationTitle("그림과 대화 · \(personaName)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("닫기") { dismiss() }
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
-                    GalleryPersonaMenu(showManager: $showPersonas)
-                        .disabled(sending)
                     Menu {
                         Button("대화 지우기", systemImage: "trash", role: .destructive) { confirmClear = true }
                             .disabled(saved.isEmpty || sending)
@@ -155,15 +165,12 @@ struct GalleryChatView: View {
                     .accessibilityLabel("더 보기")
                 }
             }
-            .confirmationDialog("이 그림과 나눈 대화를 지울까요? 첫 분석 결과는 남습니다.",
+            .confirmationDialog("이 페르소나와 나눈 대화를 지울까요? 첫 분석 결과는 남습니다.",
                                 isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("대화 지우기", role: .destructive) {
-                    archive.setChat([], for: post)
+                    archive.setChat([], for: post, analysisKey: analysis.persona)
                     problem = nil
                 }
-            }
-            .sheet(isPresented: $showPersonas) {
-                NavigationStack { GalleryPersonaListView() }
             }
         }
     }
@@ -219,10 +226,8 @@ struct GalleryChatView: View {
             .contextMenu {
                 Button("복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
                 if canRegenerate(message) {
-                    Menu("다른 페르소나로 다시 답하기", systemImage: "arrow.triangle.2.circlepath") {
-                        ForEach(caption.directPersonas) { persona in
-                            Button(persona.name) { Task { await regenerate(with: persona) } }
-                        }
+                    Button("다시 답하기", systemImage: "arrow.triangle.2.circlepath") {
+                        Task { await regenerate() }
                     }
                 }
             }
@@ -232,7 +237,7 @@ struct GalleryChatView: View {
     private var typing: some View {
         HStack(spacing: 10) {
             ProgressView()
-            Text("\(caption.directPersona.name) · Gemini가 답하는 중…")
+            Text("\(personaName) · Gemini가 답하는 중…")
             if let sentAt {
                 Text(sentAt, style: .timer).monospacedDigit()
             }
@@ -248,6 +253,10 @@ struct GalleryChatView: View {
         VStack(alignment: .leading, spacing: 6) {
             if !caption.hasDirectAPIKey {
                 Text("갤러리 설정 › API 직접 분석에 Gemini API 키를 저장하면 대화할 수 있습니다.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else if persona == nil {
+                Text("보관된 대화입니다. 새 질문은 사진 상세에서 사용할 페르소나를 선택해 보내세요.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
@@ -270,7 +279,7 @@ struct GalleryChatView: View {
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
                     .accessibilityLabel("보내기")
                 }
-                Text("\(caption.directPersona.name) · \(caption.directModel.title) · 질문마다 그림이 Gemini로 다시 전송됩니다")
+                Text("\(personaName) · \(caption.directModel.title) · 질문마다 그림이 Gemini로 다시 전송됩니다")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -284,7 +293,7 @@ struct GalleryChatView: View {
 
     private func send() async {
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty, !sending else { return }
+        guard !question.isEmpty, !sending, let persona else { return }
         problem = nil
         draft = ""
         let ask = GalleryChatMessage(role: .user, text: question)
@@ -305,13 +314,13 @@ struct GalleryChatView: View {
             }
         }
         let base = saved.isEmpty ? [opening] : saved
-        let options = caption.directOptions
+        let options = GalleryDirectAnalysis.Options(model: caption.directModel, persona: persona)
         do {
             let reply = try await caption.directChat(for: post, localImage: archive.fileURL(for: post),
                                                      history: (base + [ask]).map(\.turn), options: options)
             let answer = GalleryChatMessage(role: .model, text: reply.text, model: options.model.title,
                                             persona: options.persona.name, signature: reply.signature)
-            archive.setChat(base + [ask, answer], for: post)
+            archive.setChat(base + [ask, answer], for: post, analysisKey: analysis.persona)
         } catch {
             // 실패한 질문은 저장하지 않고 입력창에 되돌림
             if draft.isEmpty { draft = question }
@@ -320,16 +329,15 @@ struct GalleryChatView: View {
         }
     }
 
-    /// 마지막 답만 다른 페르소나로 다시 받음 (그 페르소나를 이후 대화에도 씀)
+    /// 현재 대화에서 마지막 답만 다시 받습니다.
     private func canRegenerate(_ message: GalleryChatMessage) -> Bool {
-        !sending && caption.hasDirectAPIKey && saved.count >= 3 && saved.last?.id == message.id
+        !sending && persona != nil && caption.hasDirectAPIKey && saved.count >= 3 && saved.last?.id == message.id
     }
 
-    private func regenerate(with persona: GalleryDirectAnalysis.Persona) async {
-        guard saved.count >= 3, saved.last?.role == .model, !sending else { return }
-        caption.directPersona = persona
+    private func regenerate() async {
+        guard saved.count >= 3, saved.last?.role == .model, !sending, let persona else { return }
         let base = Array(saved.dropLast())
-        let options = caption.directOptions
+        let options = GalleryDirectAnalysis.Options(model: caption.directModel, persona: persona)
         problem = nil
         sending = true
         sentAt = .now
@@ -339,7 +347,7 @@ struct GalleryChatView: View {
                                                      history: base.map(\.turn), options: options)
             let answer = GalleryChatMessage(role: .model, text: reply.text, model: options.model.title,
                                             persona: options.persona.name, signature: reply.signature)
-            archive.setChat(base + [answer], for: post)
+            archive.setChat(base + [answer], for: post, analysisKey: analysis.persona)
         } catch {
             if (error as? URLError)?.code == .cancelled || error is CancellationError { return }
             problem = error.localizedDescription
