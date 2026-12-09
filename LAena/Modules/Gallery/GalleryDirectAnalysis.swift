@@ -104,7 +104,6 @@ enum GalleryDirectAnalysis {
     /// 분석을 스트리밍으로. 끝나면 전체 답
     static func streamAnalyze(_ post: GalleryPost, localImage: URL?, key: String, options: Options,
                               onText: @escaping Partial) async throws -> Reply {
-        guard !GalleryContentGuard.isBlocked(post) else { throw Failure.blocked }
         let image = try await imageData(post, localImage: localImage)
         try Task.checkCancellation()
         return try await stream(try makeRequest(image: image, key: key, options: options, stream: true), onText: onText)
@@ -113,7 +112,6 @@ enum GalleryDirectAnalysis {
     /// 이어지는 대화를 스트리밍으로
     static func streamChat(_ post: GalleryPost, localImage: URL?, history: [Turn], key: String,
                            options: Options, onText: @escaping Partial) async throws -> Reply {
-        guard !GalleryContentGuard.isBlocked(post) else { throw Failure.blocked }
         guard history.last?.role == .user else { throw Failure.empty }
         let image = try await imageData(post, localImage: localImage)
         try Task.checkCancellation()
@@ -308,7 +306,7 @@ enum GalleryDirectAnalysis {
     }
 
     enum Failure: LocalizedError {
-        case noKey, invalidKey, unavailableModel, image, quota, refused, empty, blocked
+        case noKey, invalidKey, unavailableModel, image, quota, refused, empty
         case server(Int)
 
         var errorDescription: String? {
@@ -320,7 +318,6 @@ enum GalleryDirectAnalysis {
             case .quota: "Gemini API 요청 한도에 도달했습니다. 잠시 뒤 다시 시도하거나 API 할당량을 확인하세요."
             case .refused: "Gemini가 이 이미지에 대한 분석을 반환하지 않았습니다."
             case .empty: "Gemini 응답에 설명이 없습니다."
-            case .blocked: "미성년 묘사 태그가 있는 그림이라 Gemini로 보내지 않았습니다."
             case .server(let status): "Gemini API 요청에 실패했습니다. (\(status))"
             }
         }
