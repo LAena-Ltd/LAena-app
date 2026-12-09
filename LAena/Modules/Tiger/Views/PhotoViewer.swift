@@ -12,8 +12,12 @@ struct PhotoViewer: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(SavedStore.self) private var store
+    @Environment(GalleryMine.self) private var mine
+    @Environment(LAenaRouter.self) private var router
     @State private var chromeVisible = true
     @State private var showInfo = false
+    @State private var sendingToGallery = false
+    @State private var galleryProblem: String?
 
     private var currentIndex: Int {
         photos.firstIndex { $0.id == currentID } ?? 0
@@ -53,6 +57,12 @@ struct PhotoViewer: View {
             }
         }
         .statusBarHidden(!chromeVisible)
+        .alert("Gallery로 보내지 못했습니다", isPresented: Binding(get: { galleryProblem != nil },
+                                                             set: { if !$0 { galleryProblem = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(galleryProblem ?? "")
+        }
         .sheet(isPresented: $showInfo) {
             if let current {
                 PhotoInfoSheet(photo: current, client: client)
@@ -90,6 +100,14 @@ struct PhotoViewer: View {
             Spacer(minLength: 8)
 
             HStack(spacing: 10) {
+                // 이 사진을 Gallery의 '내 사진'으로 보내 Gemini로 분석하고 대화
+                if sendingToGallery {
+                    ProgressView()
+                        .frame(width: 44, height: 44)
+                        .glassBackground(in: Circle())
+                } else {
+                    CircleButton(systemImage: "sparkles", label: "Gallery에서 분석") { sendToGallery(photo) }
+                }
                 CircleButton(systemImage: "info", label: "정보") { showInfo = true }
 
                 Menu {
@@ -112,6 +130,23 @@ struct PhotoViewer: View {
         .foregroundStyle(.primary)
         .padding(.horizontal, 20)
         .padding(.top, 8)
+    }
+
+    /// Mac이 만든 큰 미리보기 JPEG(긴 변 2732px, RAW도 JPEG로)를 받아 내 사진에 넣고 Gallery에서 엶
+    private func sendToGallery(_ photo: PhotoEntry) {
+        guard !sendingToGallery else { return }
+        sendingToGallery = true
+        Task {
+            defer { sendingToGallery = false }
+            do {
+                let data = try await client.data(from: client.previewURL(photo.path))
+                let post = try mine.add(data, title: photo.name, origin: "tiger")
+                dismiss()
+                router.openInGallery(post)
+            } catch {
+                galleryProblem = "Mac에서 사진을 받지 못했습니다. (\(error.localizedDescription))"
+            }
+        }
     }
 
     private func step(_ delta: Int) {

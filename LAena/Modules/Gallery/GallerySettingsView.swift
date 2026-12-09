@@ -191,7 +191,7 @@ struct GallerySettingsView: View {
                 }
 
                 Section {
-                    ForEach(GallerySource.allCases) { source in
+                    ForEach(GallerySource.sites) { source in
                         LabeledContent(source.title, value: source.note)
                     }
                 } header: {

@@ -6,8 +6,13 @@ enum GallerySource: String, Codable, CaseIterable, Identifiable, Sendable {
     case konachan
     case danbooru
     case joyreactor
+    /// 내 사진 (사진 앱·Tiger에서 가져온 것). 사이트 목록에는 나오지 않음
+    case mine
 
     var id: String { rawValue }
+
+    /// 위쪽에서 고르는 사이트들
+    static let sites: [GallerySource] = allCases.filter { $0 != .mine }
 
     var title: String {
         switch self {
@@ -15,6 +20,7 @@ enum GallerySource: String, Codable, CaseIterable, Identifiable, Sendable {
         case .konachan: "Konachan"
         case .danbooru: "Danbooru"
         case .joyreactor: "JoyReactor"
+        case .mine: "내 사진"
         }
     }
 
@@ -24,6 +30,7 @@ enum GallerySource: String, Codable, CaseIterable, Identifiable, Sendable {
         case .konachan: "배경화면 위주 · 안전 등급만 (konachan.net)"
         case .danbooru: "태그가 가장 자세함 · 네트워크에 따라 막힐 수 있음"
         case .joyreactor: "러시아 커뮤니티 · 움짤 포함 · 태그는 영어·러시아어"
+        case .mine: "사진 앱·Tiger에서 가져온 사진 · Gemini 직접 분석만"
         }
     }
 
@@ -33,6 +40,7 @@ enum GallerySource: String, Codable, CaseIterable, Identifiable, Sendable {
         case .konachan: URL(string: "https://konachan.net")!
         case .danbooru: URL(string: "https://danbooru.donmai.us")!
         case .joyreactor: URL(string: "https://joyreactor.cc")!
+        case .mine: URL(string: "\(GalleryMine.scheme):/")!
         }
     }
 
@@ -40,7 +48,7 @@ enum GallerySource: String, Codable, CaseIterable, Identifiable, Sendable {
     var isMoebooru: Bool { self == .yandere || self == .konachan }
 
     /// booru 사이트인지 (JoyReactor는 따로 받음)
-    var isBooru: Bool { self != .joyreactor }
+    var isBooru: Bool { self != .joyreactor && self != .mine }
 
     /// 이 사이트가 안전 등급만 보여 주는지
     var safeOnly: Bool { self == .konachan }
@@ -52,6 +60,7 @@ enum GallerySource: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .danbooru: baseURL.appending(path: "posts/\(postID)")
         case .joyreactor: baseURL.appending(path: "post/\(postID)")
+        case .mine: baseURL
         default: baseURL.appending(path: "post/show/\(postID)")
         }
     }
@@ -124,6 +133,7 @@ enum GalleryFeed: String, CaseIterable, Identifiable, Sendable {
     case latest
     case favorites
     case analyzed
+    case mine
 
     var id: String { rawValue }
 
@@ -134,6 +144,7 @@ enum GalleryFeed: String, CaseIterable, Identifiable, Sendable {
         case .latest: "최신"
         case .favorites: "좋아요"
         case .analyzed: "분석함"
+        case .mine: "내 사진"
         }
     }
 
@@ -144,11 +155,12 @@ enum GalleryFeed: String, CaseIterable, Identifiable, Sendable {
         case .latest: "clock"
         case .favorites: "heart"
         case .analyzed: "text.viewfinder"
+        case .mine: "photo.on.rectangle.angled"
         }
     }
 
     /// 사이트에서 받지 않고 iPad에 있는 목록
-    var isLocal: Bool { self == .favorites || self == .analyzed }
+    var isLocal: Bool { self == .favorites || self == .analyzed || self == .mine }
 }
 
 /// 인기 순위 기간

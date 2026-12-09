@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// 갤러리: booru 사이트 그림을 취향대로 추천·인기·최신 순으로 보고, Mac에 설명을 부탁합니다.
@@ -7,7 +8,12 @@ struct GalleryRootView: View {
     @Environment(GalleryCaptionClient.self) private var caption
     @Environment(GalleryArchive.self) private var archive
     @Environment(TigerHostBrowser.self) private var tiger
+    @Environment(GalleryMine.self) private var mine
+    @Environment(LAenaRouter.self) private var router
     @AppStorage("gallery.blurSensitive") private var blurSensitive = false
+
+    @State private var path = NavigationPath()
+    @State private var picked: [PhotosPickerItem] = []
 
     @State private var showSettings = false
     @State private var showQueue = false
@@ -30,7 +36,7 @@ struct GalleryRootView: View {
     var body: some View {
         @Bindable var store = store
 
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     controls
@@ -82,6 +88,19 @@ struct GalleryRootView: View {
                     .galleryLockCover()
             }
         }
+        .onChange(of: router.galleryOpen, initial: true) { _, post in
+            // Tiger의 'Gallery에서 분석'으로 넘어온 사진을 바로 엶
+            guard let post else { return }
+            router.galleryOpen = nil
+            store.feed = .mine
+            path = NavigationPath()
+            path.append(PostDestination(post: post, fromArchive: false))
+        }
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            Task { await mine.importPicked(items) }
+        }
         .task(id: LoadKey(feed: store.feed, source: store.source, rating: store.rating,
                           period: store.period, query: store.queryVersion)) {
             await store.reload()
@@ -109,12 +128,15 @@ struct GalleryRootView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 520)
+            .frame(maxWidth: 620)
 
+            if store.feed == .mine {
+                mineBar
+            } else {
             HStack(spacing: 8) {
                 Menu {
                     Picker("사이트", selection: $store.source) {
-                        ForEach(GallerySource.allCases) { source in
+                        ForEach(GallerySource.sites) { source in
                             Text("\(source.title) — \(source.note)").tag(source)
                         }
                     }
@@ -153,7 +175,8 @@ struct GalleryRootView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("분석 대기열 \(queue.activeCount)개")
             }
-            if store.source.safeOnly && !store.rating.allows(.safe) {
+            }
+            if store.feed != .mine, store.source.safeOnly && !store.rating.allows(.safe) {
                 Text("Konachan(konachan.net)은 Safe 그림만 있어요. Safe를 켜거나 yande.re를 고르세요.")
                     .font(.caption)
                     .foregroundStyle(.orange)
@@ -207,10 +230,50 @@ struct GalleryRootView: View {
 
     // MARK: 그림 칸
 
+    /// 내 사진 가져오기: 사진 앱에서 고르거나 Tiger(Mac 사진)로 가기
+    private var mineBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                PhotosPicker(selection: $picked, maxSelectionCount: 30, matching: .images) {
+                    Label("사진 앱에서 가져오기", systemImage: "photo.badge.plus")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .foregroundStyle(.white)
+                        .background(LAenaModule.gallery.color, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                Button {
+                    router.tab = .tiger
+                } label: {
+                    Label("Tiger에서 가져오기", systemImage: "desktopcomputer")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color(.secondarySystemFill), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                if mine.importing > 0 {
+                    ProgressView().controlSize(.small)
+                    Text("\(mine.importing)장 가져오는 중")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if let error = mine.lastError {
+                Text(error).font(.caption).foregroundStyle(.orange)
+            }
+            Text("Tiger에서는 Mac 사진을 연 뒤 위쪽 ✦ 버튼을 누르면 여기로 옵니다. 내 사진은 API 직접 분석(Gemini)으로 분석하고 대화해요.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     private var visiblePosts: [GalleryPost] {
         let list = switch store.feed {
         case .favorites: store.favoritePosts
         case .analyzed: store.analyzedPosts
+        case .mine: mine.posts
         default: store.posts
         }
         return list.filter { !taste.isHidden($0) }
@@ -242,16 +305,19 @@ struct GalleryRootView: View {
 
     @ViewBuilder
     private func menu(for post: GalleryPost) -> some View {
-        if queue.activeJob(for: post, archiveKey: caption.selection.archiveKey) != nil {
+        // 내 사진은 Mac이 받아 갈 수 없어서 늘 API 직접 분석
+        let selection: GalleryCommentSelection = post.source == .mine
+            ? .direct(caption.directPersona.id) : caption.selection
+        if queue.activeJob(for: post, archiveKey: selection.archiveKey) != nil {
             Label("분석 대기열에 있음", systemImage: "tray.full")
         } else {
             Button {
-                queue.add(post)
+                queue.add(post, selection: selection)
             } label: {
-                Label("분석 대기열에 넣기 (\(caption.kind.title))",
+                Label("분석 대기열에 넣기 (\(selection.kind.title))",
                       systemImage: "tray.and.arrow.down")
             }
-            .disabled(caption.kind == .direct && !caption.hasDirectAPIKey)
+            .disabled(selection.kind == .direct && !caption.hasDirectAPIKey)
         }
         Button {
             taste.toggleFavorite(post)
@@ -260,13 +326,21 @@ struct GalleryRootView: View {
                 ? Label("좋아요 취소", systemImage: "heart.slash")
                 : Label("좋아요", systemImage: "heart")
         }
-        Button(role: .destructive) {
-            taste.dislike(post)
-        } label: {
-            Label("별로예요 (숨기기)", systemImage: "hand.thumbsdown")
-        }
-        Link(destination: post.pageURL) {
-            Label("\(post.source.title)에서 보기", systemImage: "safari")
+        if post.source == .mine {
+            Button(role: .destructive) {
+                mine.remove(post)
+            } label: {
+                Label("내 사진에서 지우기", systemImage: "trash")
+            }
+        } else {
+            Button(role: .destructive) {
+                taste.dislike(post)
+            } label: {
+                Label("별로예요 (숨기기)", systemImage: "hand.thumbsdown")
+            }
+            Link(destination: post.pageURL) {
+                Label("\(post.source.title)에서 보기", systemImage: "safari")
+            }
         }
         if archive.contains(post) {
             Button(role: .destructive) {
@@ -305,6 +379,7 @@ struct GalleryRootView: View {
         switch store.feed {
         case .favorites: "좋아요한 그림이 없어요"
         case .analyzed: "분석한 그림이 없어요"
+        case .mine: "가져온 사진이 없어요"
         default: "그림이 없어요"
         }
     }
@@ -313,6 +388,7 @@ struct GalleryRootView: View {
         switch store.feed {
         case .favorites: "그림을 길게 누르거나 열어서 ♥를 누르면 여기에 모입니다."
         case .analyzed: "그림을 열어 AI 코멘트를 받으면 그림과 코멘트가 이 iPad에 저장돼 여기에 모입니다. 인터넷 없이도 볼 수 있어요."
+        case .mine: "위의 '사진 앱에서 가져오기'로 고르거나, Tiger에서 Mac 사진을 열고 ✦ 버튼을 누르세요. Gemini로 분석하고 이어서 대화할 수 있어요."
         default: "다른 태그나 사이트, 등급을 골라 보세요."
         }
     }

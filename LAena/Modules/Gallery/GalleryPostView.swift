@@ -10,10 +10,14 @@ struct GalleryPostView: View {
     @Environment(GalleryTaste.self) private var taste
     @Environment(GalleryCaptionClient.self) private var caption
     @Environment(GalleryArchive.self) private var archive
+    @Environment(GalleryMine.self) private var mine
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dismiss) private var dismiss
 
     @State private var viewer: DAViewerItem?
+    @State private var confirmRemoveMine = false
+
+    private var isMine: Bool { post.source == .mine }
 
     var body: some View {
         Group {
@@ -36,7 +40,7 @@ struct GalleryPostView: View {
                 }
             }
         }
-        .navigationTitle("\(post.source.title) #\(post.parentID ?? post.postID)")
+        .navigationTitle(isMine ? "내 사진" : "\(post.source.title) #\(post.parentID ?? post.postID)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -47,7 +51,12 @@ struct GalleryPostView: View {
                         .foregroundStyle(taste.isFavorite(post) ? .pink : .primary)
                 }
                 .accessibilityLabel(taste.isFavorite(post) ? "좋아요 취소" : "좋아요")
-                ShareLink(item: post.pageURL)
+                if isMine {
+                    // 내 사진은 사이트 주소가 없어 그림 파일을 공유
+                    ShareLink(item: GalleryMine.fileURL(for: post.fileURL) ?? post.fileURL)
+                } else {
+                    ShareLink(item: post.pageURL)
+                }
                 if archive.contains(post) {
                     Button(role: .destructive) {
                         archive.remove(post)
@@ -61,6 +70,13 @@ struct GalleryPostView: View {
         .fullScreenCover(item: $viewer) { item in
             DAImageViewer(item: item)
                 .galleryLockCover()
+        }
+        .confirmationDialog("이 사진을 내 사진에서 지울까요? 사진 앱이나 Mac의 원본은 그대로 있습니다.",
+                            isPresented: $confirmRemoveMine, titleVisibility: .visible) {
+            Button("내 사진에서 지우기", role: .destructive) {
+                mine.remove(post)
+                dismiss()
+            }
         }
     }
 
@@ -92,7 +108,8 @@ struct GalleryPostView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            viewer = DAViewerItem(url: local ?? post.fileURL, filename: post.fileName)
+            viewer = DAViewerItem(url: local ?? GalleryMine.fileURL(for: post.fileURL) ?? post.fileURL,
+                                  filename: post.fileName)
         }
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("크게 보기")
@@ -106,7 +123,9 @@ struct GalleryPostView: View {
             actions
             GalleryCommentSection(post: post, fromArchive: fromArchive)
                 .id(post.id)
-            tags
+            if !post.tags.isEmpty || !post.artists.isEmpty {
+                tags
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -115,7 +134,11 @@ struct GalleryPostView: View {
         HStack(spacing: 10) {
             if post.rating != .safe { GalleryRatingBadge(rating: post.rating) }
             if post.isVideo { Label("움짤", systemImage: "play.rectangle") }
-            Label("\(post.score)", systemImage: "arrow.up")
+            if isMine {
+                Label(mine.photo(for: post)?.origin == "tiger" ? "Tiger" : "사진 앱", systemImage: "photo")
+            } else {
+                Label("\(post.score)", systemImage: "arrow.up")
+            }
             Text("\(post.width)×\(post.height)")
             if let created = post.created {
                 Text(created.formatted(date: .abbreviated, time: .omitted))
@@ -139,23 +162,34 @@ struct GalleryPostView: View {
             .laenaGlassButton(prominent: true)
             .tint(.pink)
 
-            Button {
-                taste.dislike(post)
-                dismiss()
-            } label: {
-                Label("별로", systemImage: "hand.thumbsdown")
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-            }
-            .laenaGlassButton()
-            .accessibilityLabel("별로예요 (숨기기)")
+            if isMine {
+                Button(role: .destructive) {
+                    confirmRemoveMine = true
+                } label: {
+                    Label("지우기", systemImage: "trash")
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                }
+                .laenaGlassButton()
+            } else {
+                Button {
+                    taste.dislike(post)
+                    dismiss()
+                } label: {
+                    Label("별로", systemImage: "hand.thumbsdown")
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                }
+                .laenaGlassButton()
+                .accessibilityLabel("별로예요 (숨기기)")
 
-            Link(destination: post.pageURL) {
-                Label("사이트", systemImage: "safari")
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
+                Link(destination: post.pageURL) {
+                    Label("사이트", systemImage: "safari")
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                }
+                .laenaGlassButton()
             }
-            .laenaGlassButton()
         }
         .tint(.primary)
     }
@@ -218,6 +252,11 @@ private struct GalleryCommentSection: View {
     @State private var showPersonas = false
     @State private var selectedComment: GalleryCommentSelection?
     @State private var personaBeforeSettings: String?
+    /// 직접 분석 답을 받는 중 (스트리밍)
+    @State private var streamingText: String?
+
+    /// 내 사진은 Mac이 받아 갈 수 없어서 API 직접 분석만
+    private var directOnly: Bool { post.source == .mine }
 
     /// 번역 기다리는 영어 설명
     private struct PendingTranslation {
@@ -261,6 +300,10 @@ private struct GalleryCommentSection: View {
     private var selection: GalleryCommentSelection {
         if let selectedComment { return selectedComment }
         let preferred = caption.selection
+        if directOnly, preferred.kind != .direct {
+            let direct = GalleryCommentSelection.direct(caption.directPersona.id)
+            return fromArchive ? direct.preferringSaved(savedKeys) : direct
+        }
         if fromArchive || (preferred.kind != .direct && caption.baseURL == nil) {
             return preferred.preferringSaved(savedKeys)
         }
@@ -279,7 +322,14 @@ private struct GalleryCommentSection: View {
 
     private func select(_ value: GalleryCommentSelection) {
         selectedComment = value
-        caption.selection = value
+        if directOnly {
+            // 내 사진에서 고른 것이 사이트 그림의 분석 종류를 바꾸지 않게 페르소나만 따라감
+            if case .direct(let id?) = value, caption.directPersonas.contains(where: { $0.id == id }) {
+                caption.directPersonaID = id
+            }
+        } else {
+            caption.selection = value
+        }
     }
 
     private func applyPersonaFromSettings() {
@@ -334,6 +384,7 @@ private struct GalleryCommentSection: View {
                 }
             }
 
+            if !directOnly {
             Picker("코멘트 종류", selection: Binding(get: { selection.kind }, set: { kind in
                 let preferred = GalleryCommentSelection(kind: kind, personaID: caption.personaID,
                                                         directPersonaID: caption.directPersona.id)
@@ -344,8 +395,9 @@ private struct GalleryCommentSection: View {
             }
             .pickerStyle(.segmented)
             .disabled(working)
+            }
 
-            if let result {
+            if let result, streamingText == nil {
                 resultView(result)
             }
             if directOptions != nil {
@@ -531,10 +583,17 @@ private struct GalleryCommentSection: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             } else if working {
+                VStack(alignment: .leading, spacing: 10) {
+                if let streamingText, !streamingText.isEmpty {
+                    // 받는 대로 바로 보여 줌
+                    GalleryCommentText(text: streamingText)
+                }
                 HStack(spacing: 10) {
                     ProgressView()
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(pending != nil ? "번역하는 중…" : "\(service)이(가) 그림을 보는 중…")
+                        Text(pending != nil ? "번역하는 중…"
+                             : streamingText?.isEmpty == false ? "\(service)이(가) 답하는 중…"
+                             : "\(service)이(가) 그림을 보는 중…")
                         if let started {
                             Text(started, style: .timer)
                                 .font(.caption)
@@ -544,6 +603,7 @@ private struct GalleryCommentSection: View {
                     }
                 }
                 .font(.subheadline)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     if let problem {
@@ -610,8 +670,11 @@ private struct GalleryCommentSection: View {
                     working = false
                     return
                 }
+                streamingText = ""
+                defer { streamingText = nil }
                 comment = try await caption.directAnalysis(for: post, localImage: archive.fileURL(for: post),
-                                                           options: directOptions)
+                                                           options: directOptions,
+                                                           onText: { streamingText = $0 })
             case .translate:
                 guard let english = try await caption.caption(for: post, mode: .long) else {
                     working = false

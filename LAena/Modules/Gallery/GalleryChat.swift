@@ -88,6 +88,10 @@ struct GalleryChatView: View {
     @State private var draft = ""
     @State private var pending: GalleryChatMessage?
     @State private var sending = false
+    /// 받는 중인 답 (스트리밍)
+    @State private var streaming: String?
+    /// 마지막 답을 다시 받는 중 (그동안 예전 답은 감춤)
+    @State private var regenerating = false
     @State private var sentAt: Date?
     @State private var problem: String?
     @State private var confirmClear = false
@@ -118,6 +122,7 @@ struct GalleryChatView: View {
     /// 화면의 대화: 저장된 대화(없으면 분석 답 하나) + 보내는 중인 질문
     private var messages: [GalleryChatMessage] {
         var list = saved.isEmpty ? [opening] : saved
+        if regenerating, list.count > 1, list.last?.role == .model { list.removeLast() }
         if let pending { list.append(pending) }
         return list
     }
@@ -147,6 +152,7 @@ struct GalleryChatView: View {
                 .onAppear { scrollToEnd(proxy, animated: false) }
                 .onChange(of: messages.count) { scrollToEnd(proxy) }
                 .onChange(of: sending) { scrollToEnd(proxy) }
+                .onChange(of: streaming?.count ?? 0) { scrollToEnd(proxy, animated: false) }
             }
             .safeAreaInset(edge: .bottom) { composer }
             .navigationTitle("그림과 대화 · \(personaName)")
@@ -183,7 +189,7 @@ struct GalleryChatView: View {
                 .frame(width: 64, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(post.source.title) #\(String(post.parentID ?? post.postID))")
+                Text(post.source == .mine ? "내 사진" : "\(post.source.title) #\(String(post.parentID ?? post.postID))")
                     .font(.headline)
                 Text("보낼 때마다 그림과 지난 대화를 함께 보내서 Gemini가 앞의 맥락을 압니다. 대화는 분석함에 저장돼요.")
                     .font(.caption)
@@ -234,16 +240,33 @@ struct GalleryChatView: View {
         }
     }
 
+    /// 답을 기다리는 동안: 받은 데까지 말풍선에 바로 보여 줌
+    @ViewBuilder
     private var typing: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-            Text("\(personaName) · Gemini가 답하는 중…")
-            if let sentAt {
-                Text(sentAt, style: .timer).monospacedDigit()
+        if let streaming, !streaming.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                GalleryCommentText(text: streaming)
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("\(personaName) · 받는 중")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        } else {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("\(personaName) · Gemini가 답하는 중…")
+                if let sentAt {
+                    Text(sentAt, style: .timer).monospacedDigit()
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
         }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
     }
 
     // MARK: 입력
@@ -299,10 +322,12 @@ struct GalleryChatView: View {
         let ask = GalleryChatMessage(role: .user, text: question)
         pending = ask
         sending = true
+        streaming = nil
         sentAt = .now
         defer {
             sending = false
             pending = nil
+            streaming = nil
         }
         // 대화는 분석함의 그림 항목에 저장되므로, 처음이면 그림과 분석 결과부터 분석함에 넣음
         if archive.comment(for: post, persona: analysis.persona) == nil {
@@ -317,7 +342,8 @@ struct GalleryChatView: View {
         let options = GalleryDirectAnalysis.Options(model: caption.directModel, persona: persona)
         do {
             let reply = try await caption.directChat(for: post, localImage: archive.fileURL(for: post),
-                                                     history: (base + [ask]).map(\.turn), options: options)
+                                                     history: (base + [ask]).map(\.turn), options: options,
+                                                     onText: { streaming = $0 })
             let answer = GalleryChatMessage(role: .model, text: reply.text, model: options.model.title,
                                             persona: options.persona.name, signature: reply.signature)
             archive.setChat(base + [ask, answer], for: post, analysisKey: analysis.persona)
@@ -340,11 +366,18 @@ struct GalleryChatView: View {
         let options = GalleryDirectAnalysis.Options(model: caption.directModel, persona: persona)
         problem = nil
         sending = true
+        regenerating = true
+        streaming = nil
         sentAt = .now
-        defer { sending = false }
+        defer {
+            sending = false
+            regenerating = false
+            streaming = nil
+        }
         do {
             let reply = try await caption.directChat(for: post, localImage: archive.fileURL(for: post),
-                                                     history: base.map(\.turn), options: options)
+                                                     history: base.map(\.turn), options: options,
+                                                     onText: { streaming = $0 })
             let answer = GalleryChatMessage(role: .model, text: reply.text, model: options.model.title,
                                             persona: options.persona.name, signature: reply.signature)
             archive.setChat(base + [answer], for: post, analysisKey: analysis.persona)

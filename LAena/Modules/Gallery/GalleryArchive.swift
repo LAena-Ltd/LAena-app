@@ -145,9 +145,16 @@ final class GalleryArchive {
     private func saveNewPost(_ post: GalleryPost, comment: PersonaResult) async {
         let source = saveOriginal ? post.fileURL : post.sampleURL
         do {
-            let (data, response) = try await BooruClient.session.data(from: source)
-            guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else {
-                throw URLError(.badServerResponse)
+            let data: Data
+            if let mine = GalleryMine.fileURL(for: source) {
+                // 내 사진은 이 iPad에 있는 파일을 복사 (내 사진에서 지워도 분석함에는 남음)
+                data = try Data(contentsOf: mine)
+            } else {
+                let (downloaded, response) = try await BooruClient.session.data(from: source)
+                guard (response as? HTTPURLResponse)?.statusCode == 200, !downloaded.isEmpty else {
+                    throw URLError(.badServerResponse)
+                }
+                data = downloaded
             }
             let ext = source.pathExtension.isEmpty ? "jpg" : source.pathExtension.lowercased()
             let name = "\(post.source.rawValue)-\(post.postID).\(ext)"

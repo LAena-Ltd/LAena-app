@@ -43,7 +43,8 @@ final class GalleryStore {
     init(taste: GalleryTaste, archive: GalleryArchive) {
         self.taste = taste
         self.archive = archive
-        source = GallerySource(rawValue: UserDefaults.standard.string(forKey: Keys.source) ?? "") ?? .yandere
+        let saved = GallerySource(rawValue: UserDefaults.standard.string(forKey: Keys.source) ?? "")
+        source = saved == .mine ? .yandere : saved ?? .yandere
         rating = GalleryRatingFilter(stored: UserDefaults.standard.string(forKey: Keys.rating))
     }
 
@@ -74,12 +75,12 @@ final class GalleryStore {
 
     /// 좋아요 목록은 따로 받지 않고 바로 보여 줌
     var favoritePosts: [GalleryPost] {
-        taste.favorites.filter { rating.allows($0.rating) }
+        taste.favorites.filter { rating.allows($0.rating) || $0.source == .mine }
     }
 
     /// 분석함 (iPad에 저장된 그림, 최근 저장 순)
     var analyzedPosts: [GalleryPost] {
-        archive.entries.map(\.post).filter { rating.allows($0.rating) }
+        archive.entries.map(\.post).filter { rating.allows($0.rating) || $0.source == .mine }
     }
 
     func submitSearch() {
@@ -134,7 +135,7 @@ final class GalleryStore {
     private func fetchBooru(page: Int) async throws -> [GalleryPost] {
         let tags = activeTags
         switch feed {
-        case .favorites, .analyzed:
+        case .favorites, .analyzed, .mine:
             return []
         case .latest:
             return try await BooruClient.posts(source, tags: tags, page: page, rating: rating)
@@ -161,7 +162,7 @@ final class GalleryStore {
             if token == generation { joyOffset = result.nextOffset }
         }
         switch feed {
-        case .favorites, .analyzed:
+        case .favorites, .analyzed, .mine:
             return ([], false)
         case .latest, .popular:
             let result = try await JoyReactorClient.feed(tags: tags, order: feed == .popular ? .best : .new,

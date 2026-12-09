@@ -183,12 +183,20 @@ final class GalleryCaptionClient {
         hasDirectAPIKey = KeychainStore.load(account: Keys.directAPIKey) != nil
     }
 
-    func directAnalysis(for post: GalleryPost, localImage: URL?, options: GalleryDirectAnalysis.Options) async throws -> PersonaResult {
+    /// `onText`를 주면 답을 받는 대로 넘겨 줌 (스트리밍). 대기열처럼 화면이 없으면 nil
+    func directAnalysis(for post: GalleryPost, localImage: URL?, options: GalleryDirectAnalysis.Options,
+                        onText: GalleryDirectAnalysis.Partial? = nil) async throws -> PersonaResult {
         guard let key = KeychainStore.load(account: Keys.directAPIKey) else {
             throw GalleryDirectAnalysis.Failure.noKey
         }
         let started = Date()
-        let text = try await GalleryDirectAnalysis.analyze(post, localImage: localImage, key: key, options: options)
+        let text: String
+        if let onText {
+            text = try await GalleryDirectAnalysis.streamAnalyze(post, localImage: localImage, key: key,
+                                                                 options: options, onText: onText).text
+        } else {
+            text = try await GalleryDirectAnalysis.analyze(post, localImage: localImage, key: key, options: options)
+        }
         return PersonaResult(key: post.id, persona: GalleryCommentSelection.direct(options.persona.id).archiveKey,
                              text: text, caption: "",
                              provider: .gemini, refused: false, cached: false,
@@ -198,9 +206,14 @@ final class GalleryCaptionClient {
 
     /// 분석에 이어 이 그림을 두고 대화. `history`는 첫 분석 답부터 마지막 질문까지
     func directChat(for post: GalleryPost, localImage: URL?, history: [GalleryDirectAnalysis.Turn],
-                    options: GalleryDirectAnalysis.Options) async throws -> GalleryDirectAnalysis.Reply {
+                    options: GalleryDirectAnalysis.Options,
+                    onText: GalleryDirectAnalysis.Partial? = nil) async throws -> GalleryDirectAnalysis.Reply {
         guard let key = KeychainStore.load(account: Keys.directAPIKey) else {
             throw GalleryDirectAnalysis.Failure.noKey
+        }
+        if let onText {
+            return try await GalleryDirectAnalysis.streamChat(post, localImage: localImage, history: history, key: key,
+                                                              options: options, onText: onText)
         }
         return try await GalleryDirectAnalysis.chat(post, localImage: localImage, history: history, key: key, options: options)
     }

@@ -96,10 +96,84 @@ enum GalleryDirectAnalysis {
         return try readReply(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
-    /// 분석함에 있으면 그 파일, 없으면 사이트의 큰 미리보기
+    // MARK: 스트리밍 (답을 받는 대로 조금씩 보여 줌)
+
+    /// 받은 데까지의 답 전체를 넘겨 받는 곳 (메인 스레드)
+    typealias Partial = @MainActor @Sendable (String) -> Void
+
+    /// 분석을 스트리밍으로. 끝나면 전체 답
+    static func streamAnalyze(_ post: GalleryPost, localImage: URL?, key: String, options: Options,
+                              onText: @escaping Partial) async throws -> Reply {
+        guard !GalleryContentGuard.isBlocked(post) else { throw Failure.blocked }
+        let image = try await imageData(post, localImage: localImage)
+        try Task.checkCancellation()
+        return try await stream(try makeRequest(image: image, key: key, options: options, stream: true), onText: onText)
+    }
+
+    /// 이어지는 대화를 스트리밍으로
+    static func streamChat(_ post: GalleryPost, localImage: URL?, history: [Turn], key: String,
+                           options: Options, onText: @escaping Partial) async throws -> Reply {
+        guard !GalleryContentGuard.isBlocked(post) else { throw Failure.blocked }
+        guard history.last?.role == .user else { throw Failure.empty }
+        let image = try await imageData(post, localImage: localImage)
+        try Task.checkCancellation()
+        let request = try makeRequest(image: image, history: history, key: key, options: options, stream: true)
+        return try await stream(request, onText: onText)
+    }
+
+    /// `streamGenerateContent?alt=sse`: 한 줄에 `data: {응답 조각}`이 하나씩 옴
+    private static func stream(_ request: URLRequest, onText: @escaping Partial) async throws -> Reply {
+        let (bytes, response) = try await session.bytes(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            // 오류는 보통 JSON 한 덩어리로 옴 → 다 읽어서 기존 해석에 맡김
+            var body = Data()
+            for try await byte in bytes {
+                body.append(byte)
+                if body.count > 256 * 1024 { break }
+            }
+            _ = try readReply(body, status: status)
+            throw Failure.server(status)
+        }
+        var text = ""
+        var signature: String?
+        for try await line in bytes.lines {
+            guard line.hasPrefix("data:") else { continue }
+            let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            guard let chunk = try? JSONDecoder().decode(Response.self, from: Data(payload.utf8)) else { continue }
+            if chunk.promptFeedback?.blockReason != nil { throw Failure.refused }
+            let candidate = chunk.candidates?.first
+            if refusalReasons.contains(candidate?.finishReason ?? "") { throw Failure.refused }
+            var changed = false
+            for part in candidate?.content?.parts ?? [] where part.thought != true {
+                if let piece = part.text, !piece.isEmpty {
+                    text += piece
+                    changed = true
+                }
+                if let mark = part.thoughtSignature { signature = mark }
+            }
+            if changed {
+                let soFar = text
+                await onText(soFar)
+            }
+        }
+        try Task.checkCancellation()
+        let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !answer.isEmpty else { throw Failure.empty }
+        return Reply(text: answer, signature: signature)
+    }
+
+    private static let refusalReasons: Set<String> = [
+        "SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "IMAGE_PROHIBITED_CONTENT", "BLOCKLIST",
+    ]
+
+    /// 분석함에 있으면 그 파일, 내 사진이면 이 iPad의 파일, 아니면 사이트의 큰 미리보기
     private static func imageData(_ post: GalleryPost, localImage: URL?) async throws -> Data {
         if let localImage, FileManager.default.fileExists(atPath: localImage.path) {
             return try jpeg(at: localImage)
+        }
+        if let mine = GalleryMine.fileURL(for: post.sampleURL) {
+            return try jpeg(at: mine)
         }
         let (file, response) = try await BooruClient.session.download(from: post.sampleURL)
         defer { try? FileManager.default.removeItem(at: file) }
@@ -138,8 +212,10 @@ enum GalleryDirectAnalysis {
         return [opening] + tail
     }
 
-    static func makeRequest(image: Data, history: [Turn] = [], key: String, options: Options) throws -> URLRequest {
-        let endpoint = baseURL.appending(path: "v1beta/models/\(options.model.rawValue):generateContent")
+    static func makeRequest(image: Data, history: [Turn] = [], key: String, options: Options,
+                            stream: Bool = false) throws -> URLRequest {
+        var endpoint = baseURL.appending(path: "v1beta/models/\(options.model.rawValue):\(stream ? "streamGenerateContent" : "generateContent")")
+        if stream { endpoint.append(queryItems: [URLQueryItem(name: "alt", value: "sse")]) }
         // 첫 차례: 그림과 분석 요청. 대화를 이어 갈 때도 매번 맨 앞에 다시 보냄 (Gemini는 지난 요청을 기억하지 않음)
         var contents: [[String: Any]] = [[
             "role": "user",
@@ -232,7 +308,7 @@ enum GalleryDirectAnalysis {
     }
 
     enum Failure: LocalizedError {
-        case noKey, invalidKey, unavailableModel, image, quota, refused, empty
+        case noKey, invalidKey, unavailableModel, image, quota, refused, empty, blocked
         case server(Int)
 
         var errorDescription: String? {
@@ -244,6 +320,7 @@ enum GalleryDirectAnalysis {
             case .quota: "Gemini API 요청 한도에 도달했습니다. 잠시 뒤 다시 시도하거나 API 할당량을 확인하세요."
             case .refused: "Gemini가 이 이미지에 대한 분석을 반환하지 않았습니다."
             case .empty: "Gemini 응답에 설명이 없습니다."
+            case .blocked: "미성년 묘사 태그가 있는 그림이라 Gemini로 보내지 않았습니다."
             case .server(let status): "Gemini API 요청에 실패했습니다. (\(status))"
             }
         }

@@ -14,6 +14,8 @@ final class LAenaRouter {
     var padDeskRequest: String?
     /// Tiger로 바로 연결할 기기 이름 (Bonjour 서비스 이름)
     var tigerRequest: String?
+    /// Gallery에서 바로 열 사진 (Tiger의 'Gallery에서 분석')
+    var galleryOpen: GalleryPost?
 
     private static let tabKey = "laena.lastTab"
 
@@ -33,5 +35,10 @@ final class LAenaRouter {
     func openTiger(device name: String) {
         tigerRequest = name
         tab = .tiger
+    }
+
+    func openInGallery(_ post: GalleryPost) {
+        galleryOpen = post
+        tab = .gallery
     }
 }

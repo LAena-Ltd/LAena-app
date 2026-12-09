@@ -16,6 +16,13 @@ enum GalleryImageCache {
 
     static func load(_ url: URL) async -> UIImage? {
         if let image = cached(url) { return image }
+        if let mine = GalleryMine.fileURL(for: url) {
+            // 내 사진: 이 iPad의 파일. 원래 주소로도 캐시해서 다음엔 바로 보임
+            guard let image = await loadFile(mine) else { return nil }
+            let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+            cache.setObject(image, forKey: url as NSURL, cost: cost)
+            return image
+        }
         if url.isFileURL { return await loadFile(url) }
         guard let (data, response) = try? await BooruClient.session.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200,

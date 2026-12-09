@@ -21,6 +21,11 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.4.13", date: "2026년 12월 9일", changes: [
+            .init(kind: .new, module: .gallery, text: "답이 바로바로: API 직접 분석과 그림 대화에서 Gemini가 쓰는 대로 글이 이어서 보입니다. 다 쓸 때까지 기다리지 않아도 돼요."),
+            .init(kind: .new, module: .gallery, text: "내 사진: 갤러리 위쪽 '내 사진'에서 사진 앱의 사진을 가져와 Gemini로 분석하고 이어서 대화할 수 있습니다. 가져온 사진은 위치 정보 없이 이 iPad에 보관돼요."),
+            .init(kind: .new, module: .tiger, text: "Mac 사진을 열고 위쪽 ✦ 버튼을 누르면 Gallery의 '내 사진'으로 보내 바로 분석하고 대화할 수 있습니다."),
+        ]),
         LAenaRelease(version: "1.4.12.3", date: "2026년 12월 7일", changes: [
             .init(kind: .fixed, module: .gallery, text: "같은 사진의 이어 묻기 대화도 페르소나별로 따로 열고 저장합니다."),
         ]),
