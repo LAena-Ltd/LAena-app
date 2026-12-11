@@ -22,3 +22,6 @@ models/
 *.mlmodel
 *.pt
 *.pth
+
+# iPad용 Python (Tools/fetch-python.sh로 받음, 118 MB)
+ThirdParty/

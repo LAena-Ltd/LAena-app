@@ -36,6 +36,10 @@ struct LAenaRootView: View {
                     .galleryLockCover()
             }
 
+            Tab(LAenaModule.python.name, systemImage: LAenaModule.python.symbol, value: LAenaTab.python) {
+                PythonRootView()
+            }
+
             Tab("설정", systemImage: "gearshape", value: LAenaTab.settings) {
                 LAenaSettingsView()
             }

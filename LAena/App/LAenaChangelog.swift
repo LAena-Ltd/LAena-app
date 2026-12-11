@@ -21,6 +21,12 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.5", date: "2026년 12월 11일", changes: [
+            .init(kind: .new, module: .python, text: "새 앱 Python: iPad 안에서 Python 3.12 스크립트를 쓰고 ▶로 바로 실행합니다. 출력은 아래 콘솔에 나오고, ■로 멈출 수 있어요."),
+            .init(kind: .new, module: .python, text: "pip로 순수 Python 패키지를 설치합니다 (discord.py, requests 등). C 확장만 있는 패키지는 iPad에서 실행할 수 없어 설치되지 않습니다."),
+            .init(kind: .new, module: .python, text: "디스코드 봇 예제가 들어 있습니다. 봇 토큰은 '비밀 값'에 넣으면 키체인에 저장되고 실행할 때만 넘어갑니다. LAena가 화면에 떠 있는 동안만 봇이 돌아요."),
+            .init(kind: .new, module: .python, text: "스크립트는 파일 앱의 LAena › Python 폴더에 있어서 Mac에서 쓴 .py 파일도 넣어 쓸 수 있습니다."),
+        ]),
         LAenaRelease(version: "1.4.13", date: "2026년 12월 9일", changes: [
             .init(kind: .new, module: .gallery, text: "답이 바로바로: API 직접 분석과 그림 대화에서 Gemini가 쓰는 대로 글이 이어서 보입니다. 다 쓸 때까지 기다리지 않아도 돼요."),
             .init(kind: .new, module: .gallery, text: "내 사진: 갤러리 위쪽 '내 사진'에서 사진 앱의 사진을 가져와 Gemini로 분석하고 이어서 대화할 수 있습니다. 가져온 사진은 위치 정보 없이 이 iPad에 보관돼요."),

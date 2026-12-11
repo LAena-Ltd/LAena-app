@@ -7,6 +7,7 @@ enum LAenaTab: String, Hashable, CaseIterable {
     case tiger
     case discordAlt
     case gallery
+    case python
     case settings
 }
 
@@ -79,5 +80,16 @@ struct LAenaModule: Identifiable, Hashable {
         color: Color(red: 0.482, green: 0.361, blue: 0.941),   // #7B5CF0 (Host의 이미지 분석과 같은 색)
         needsDevice: false)
 
-    static let all: [LAenaModule] = [.padDesk, .tiger, .discordAlt, .gallery]
+    static let python = LAenaModule(
+        tab: .python,
+        name: "Python",
+        title: "파이썬 실행기",
+        shortTitle: "Python",
+        summary: "iPad에서 Python 스크립트를 쓰고 바로 실행합니다. pip로 순수 Python 패키지를 받아 디스코드 봇도 띄워 볼 수 있어요.",
+        symbol: "chevron.left.forwardslash.chevron.right",
+        iconAsset: nil,
+        color: Color(red: 0.216, green: 0.463, blue: 0.671),   // #3776AB (Python 파랑)
+        needsDevice: false)
+
+    static let all: [LAenaModule] = [.padDesk, .tiger, .discordAlt, .gallery, .python]
 }

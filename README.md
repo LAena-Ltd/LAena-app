@@ -31,6 +31,10 @@
   `번역만`을 고르면 Mac의 영어 긴 설명을 iPad의 애플 번역(Translation 프레임워크)으로 한국어로 옮깁니다 (외부 AI 안 거침).
   `API 직접 분석`은 iPad에서 그림을 Gemini로 보내 한국어 설명을 받습니다. 갤러리 설정 › API 직접 분석에서 Gemini API 키와 모델, 페르소나를 설정합니다. AI 코멘트는 Markdown과 LaTeX 수식을 렌더링합니다.
   한국 통신망에서는 danbooru.donmai.us · konachan.com · gelbooru.com 접속이 막혀 있어 yande.re가 기본입니다.
+- **Python 탭**: iPad 안의 Python 3.12(BeeWare Python-Apple-support)로 스크립트를 쓰고 바로 실행합니다. 출력은 콘솔에, ■로 KeyboardInterrupt.
+  스크립트는 `Documents/Python`(파일 앱의 LAena › Python), pip 패키지는 `Application Support/Python/site-packages`.
+  pip는 순수 Python wheel만 받습니다 (기기에서는 내려받은 네이티브 확장을 읽을 수 없음). discord.py는 3.12에서 그대로 설치됩니다.
+  `비밀 값`(키체인)은 실행하는 동안에만 환경 변수로 넘어갑니다. iOS 백그라운드 제한 때문에 봇은 LAena가 떠 있는 동안만 돕니다.
 - **설정**: 테마(기본 다크), PadDesk 설정, Tiger 보관 설정.
 
 **LAena Host (Mac, macOS 15+)**
@@ -48,7 +52,11 @@
 
 ## 빌드와 설치
 
-1. `LAena.xcodeproj`를 Xcode로 엽니다.
+1. 처음 한 번, iPad용 Python(118 MB, 저장소에 넣지 않음)을 받습니다. 없으면 LAena 빌드가 실패합니다.
+   ```bash
+   sh Tools/fetch-python.sh
+   ```
+   `LAena.xcodeproj`를 Xcode로 엽니다. 빌드 단계 `Install Python`이 표준 라이브러리를 앱에 넣고 확장 모듈을 framework로 바꿔 서명합니다.
 2. **LAena Host (Mac)**: 터미널에서 아래 스크립트를 실행하면 서명해서 빌드하고 `응용 프로그램` 폴더에 설치한 뒤 실행합니다.
    ```bash
    Tools/install-host.sh
@@ -101,10 +109,11 @@ LAenaHost/             Mac 앱
   Modules/Tiger/       사진 HTTP 서버·썸네일
   Modules/Caption/     이미지 분석: 모델 켜고 끄기(CaptionEngine), HTTP, 결과 저장(SQLite)
 Shared/                양쪽 앱이 같이 쓰는 통신 규약 (PadDesk, Tiger, Caption)
-Config/                Info.plist, Mac 브리징 헤더(가상 디스플레이 비공개 API)
+Config/                Info.plist, 브리징 헤더(Mac: 가상 디스플레이 비공개 API, iPad: Python C API)
+ThirdParty/            Python.xcframework (Tools/fetch-python.sh로 받음, git에 안 올림)
 Windows/               PadDesk Windows 호스트 (Rust, 별도 빌드 — Windows/README.md)
 Branding/              로고 원본과 배경을 지운 로고 PNG
-Tools/                 아이콘 생성기, 빌드 확인, Mac 호스트 설치 스크립트
+Tools/                 아이콘 생성기, 빌드 확인, Mac 호스트 설치, Python 받기·빌드 단계 스크립트
 ```
 
 ## 새 앱 합치기
