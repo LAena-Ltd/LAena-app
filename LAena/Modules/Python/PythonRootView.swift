@@ -5,7 +5,10 @@ struct PythonRootView: View {
     @State private var runtime = PythonRuntime.shared
     @State private var workspace = PythonWorkspace.shared
     @State private var secrets = PythonSecrets.shared
+    @State private var assistant = PythonAssistant.shared
     @Environment(\.scenePhase) private var scenePhase
+    /// 오른쪽 AI 도우미를 열어 둘지 (다음에 열 때도 그대로)
+    @AppStorage("python.ai.open") private var showAssistant = false
 
     @State private var showProjects = false
     @State private var showPackages = false
@@ -261,25 +264,18 @@ struct PythonRootView: View {
     @ViewBuilder
     private var detail: some View {
         GeometryReader { geometry in
-            VStack(spacing: 0) {
-                if let file = editor.file {
-                    if let problem = editor.problem {
-                        ContentUnavailableView(file.lastPathComponent, systemImage: "doc.questionmark",
-                                               description: Text(problem))
-                    } else {
-                        PythonCodeEditor(text: Binding(get: { editor.text }, set: { editor.text = $0 }))
-                            .id(file)
-                    }
-                } else if workspace.current != nil {
-                    ContentUnavailableView("파일을 고르세요", systemImage: "doc.text",
-                                           description: Text("왼쪽에서 고르거나 + 로 새로 만듭니다."))
-                } else {
-                    ContentUnavailableView("프로젝트가 없습니다", systemImage: "folder",
-                                           description: Text("왼쪽 위 프로젝트 버튼에서 새로 만들거나 가져옵니다."))
+            HStack(spacing: 0) {
+                editorAndConsole(height: geometry.size.height)
+                // 넓으면 오른쪽에 나란히 (코드를 보면서 대화), 좁으면 아래 시트로
+                if showAssistant, geometry.size.width >= Self.sideBySideWidth {
+                    Divider()
+                    assistantPanel
+                        .frame(width: min(440, max(300, geometry.size.width * 0.42)))
                 }
-                Divider()
-                PythonConsoleView(runtime: runtime)
-                    .frame(height: max(180, geometry.size.height * 0.4))
+            }
+            .sheet(isPresented: Binding(get: { showAssistant && geometry.size.width < Self.sideBySideWidth },
+                                        set: { if !$0 { showAssistant = false } })) {
+                assistantPanel
             }
         }
         .navigationTitle(editor.file.map(workspace.displayPath) ?? workspace.current?.name ?? "")
@@ -288,6 +284,44 @@ struct PythonRootView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 runButton
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showAssistant.toggle()
+                } label: {
+                    Label("AI 도우미", systemImage: assistant.runningProject != nil ? "sparkles.rectangle.stack.fill" : "sparkles")
+                }
+                .accessibilityLabel(showAssistant ? "AI 도우미 닫기" : "AI 도우미 열기")
+            }
+        }
+    }
+
+    /// 이보다 넓으면 AI 도우미를 편집기 옆에 둠
+    private static let sideBySideWidth: CGFloat = 600
+
+    private var assistantPanel: some View {
+        PythonAssistantView(assistant: assistant, workspace: workspace, runtime: runtime)
+    }
+
+    private func editorAndConsole(height: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            if let file = editor.file {
+                if let problem = editor.problem {
+                    ContentUnavailableView(file.lastPathComponent, systemImage: "doc.questionmark",
+                                           description: Text(problem))
+                } else {
+                    PythonCodeEditor(text: Binding(get: { editor.text }, set: { editor.text = $0 }))
+                        .id(file)
+                }
+            } else if workspace.current != nil {
+                ContentUnavailableView("파일을 고르세요", systemImage: "doc.text",
+                                       description: Text("왼쪽에서 고르거나 + 로 새로 만듭니다."))
+            } else {
+                ContentUnavailableView("프로젝트가 없습니다", systemImage: "folder",
+                                       description: Text("왼쪽 위 프로젝트 버튼에서 새로 만들거나 가져옵니다."))
+            }
+            Divider()
+            PythonConsoleView(runtime: runtime)
+                .frame(height: max(180, height * 0.4))
         }
     }
 

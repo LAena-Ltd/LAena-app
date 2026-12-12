@@ -193,6 +193,15 @@ final class PythonEditor {
         self.file = rest.isEmpty ? new : new.appending(path: rest)
     }
 
+    /// 밖에서(AI가) 이 파일을 바꿨으면 편집기 내용을 다시 읽음. 고치던 내용은 그 전에 저장돼 있어야 함
+    func reload(_ url: URL) {
+        guard let file, PythonWorkspace.isSame(file, url) else { return }
+        guard let data = try? Data(contentsOf: url), let string = String(data: data, encoding: .utf8) else { return }
+        problem = nil
+        text = string
+        dirty = false
+    }
+
     /// 지워지는 곳 안의 파일이 열려 있으면 닫음 (저장하지 않음)
     func closeIfInside(_ url: URL) {
         guard let file, PythonWorkspace.relativePath(file, in: url) != nil else { return }
@@ -310,6 +319,7 @@ final class PythonWorkspace {
         editor.closeIfInside(project.url)
         try? FileManager.default.removeItem(at: project.url)
         PythonSecrets.shared.removeAll(project: project.id)
+        PythonAssistant.shared.forget(project.id)
         var files = UserDefaults.standard.dictionary(forKey: Keys.lastFiles) as? [String: String] ?? [:]
         files[project.id] = nil
         UserDefaults.standard.set(files, forKey: Keys.lastFiles)

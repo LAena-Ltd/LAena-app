@@ -38,6 +38,9 @@
   pip는 순수 Python wheel만 받습니다 (기기에서는 내려받은 네이티브 확장을 읽을 수 없음). discord.py는 3.12에서 그대로 설치됩니다.
   `비밀 값`(키체인)은 실행하는 동안에만 환경 변수로 넘어갑니다. 모든 프로젝트용과 한 프로젝트용이 있고 이름이 겹치면 프로젝트 값이 이깁니다.
   iOS 백그라운드 제한 때문에 봇은 LAena가 떠 있는 동안만 돕니다.
+  `AI 도우미`(✦): Gemini 또는 Claude API를 iPad에서 바로 불러, AI가 도구(list_files·read_file·write_file·edit_file)로
+  프로젝트 안 파일만 읽고 씁니다. 대화는 `Application Support/Python/assistant/<프로젝트 id>.json`, 바꾼 파일은 답마다 되돌리기.
+  Gemini 키는 Gallery와 같은 키체인 항목, Claude 키는 `python.ai.anthropic`. Claude는 `claude-opus-5-5`가 기본이고 `fallbacks: "default"`.
 - **설정**: 테마(기본 다크), PadDesk 설정, Tiger 보관 설정.
 
 **LAena Host (Mac, macOS 15+)**

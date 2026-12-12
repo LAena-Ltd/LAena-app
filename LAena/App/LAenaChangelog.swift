@@ -21,6 +21,12 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.5.2", date: "2026년 12월 12일", changes: [
+            .init(kind: .new, module: .python, text: "AI 도우미: 위쪽 ✦를 누르면 편집기 옆에 AI 대화가 열립니다. 만들고 싶은 걸 말하면 AI가 프로젝트 파일을 읽고, 새 파일을 만들고, 코드를 고쳐 줘요."),
+            .init(kind: .new, module: .python, text: "Gemini와 Claude 중에 고르고 내 API 키를 씁니다. Gemini 키는 Gallery의 API 직접 분석과 같이 쓰고, Claude 키는 키체인에 저장돼요."),
+            .init(kind: .new, module: .python, text: "AI가 바꾼 파일은 답마다 보이고 눌러서 바로 열 수 있습니다. 마음에 안 들면 '이 답의 변경 되돌리기'로 원래대로 돌려요."),
+            .init(kind: .new, module: .python, text: "대화는 프로젝트마다 저장되고 AI가 앞의 대화를 기억합니다. 입력창 왼쪽 터미널 버튼을 켜면 콘솔 출력(에러)을 같이 보내 고쳐 달라고 할 수 있어요."),
+        ]),
         LAenaRelease(version: "1.5.1", date: "2026년 12월 12일", changes: [
             .init(kind: .new, module: .python, text: "프로젝트: 폴더 하나가 프로젝트 하나입니다. 왼쪽 위 프로젝트 버튼에서 여러 프로젝트를 만들고 바꿔 열 수 있고, 마지막에 보던 파일로 다시 열어요."),
             .init(kind: .new, module: .python, text: "프로젝트 안에 파일과 폴더를 여러 개 두고 서로 import할 수 있습니다. ▶는 시작 파일(main.py)부터 실행하고, 길게 누르면 지금 연 파일만 실행해요."),
