@@ -58,6 +58,8 @@ final class PythonRuntime {
     private(set) var startedAt: Date?
     private(set) var lines: [Line] = []
     private(set) var info: Info?
+    /// 지금 스크립트가 도는 프로젝트 폴더 (도는 동안 이름 바꾸기·지우기를 막음)
+    private(set) var runningFolder: URL?
 
     /// 실행하는 동안 화면이 꺼지지 않게 (봇을 켜 둘 때)
     var keepAwake: Bool {
@@ -69,7 +71,7 @@ final class PythonRuntime {
 
     // MARK: 폴더
 
-    /// 스크립트 (파일 앱의 'LAena/Python'에서도 보임)
+    /// 프로젝트들 (폴더 하나가 프로젝트 하나, 파일 앱의 'LAena › Python'에서도 보임)
     static let scriptsFolder = URL.documentsDirectory.appending(path: "Python", directoryHint: .isDirectory)
     /// 내가 pip로 설치한 패키지
     static let sitePackages = URL.applicationSupportDirectory
@@ -181,16 +183,20 @@ final class PythonRuntime {
 
     // MARK: 실행
 
-    /// 스크립트 실행. 끝나면 종료 코드 (실행하지 못하면 nil)
+    /// 프로젝트의 파일 하나를 실행 (작업 폴더·import 위치는 프로젝트 폴더). 끝나면 종료 코드 (실행하지 못하면 nil)
     @discardableResult
-    func run(_ file: URL, environment: [String: String]) async -> Int? {
+    func run(_ file: URL, in project: URL, title: String, environment: [String: String]) async -> Int? {
         guard !isBusy, await start() else { return nil }
-        let name = file.lastPathComponent
-        begin(.script(name))
-        note("▶ \(name) 실행")
-        let job = Self.json(["path": file.path(percentEncoded: false), "env": environment, "args": [String]()])
+        begin(.script(title))
+        runningFolder = project
+        note("▶ \(title) 실행")
+        let job = Self.json(["path": file.path(percentEncoded: false),
+                             "root": project.path(percentEncoded: false),
+                             "env": environment, "args": [String]()])
         let code = await call("run", job)
+        await settleOutput()
         let seconds = Date().timeIntervalSince(startedAt ?? .now)
+        runningFolder = nil
         finish()
         switch code {
         case 130: note("■ 중지했습니다 (\(Self.duration(seconds)))")
@@ -207,6 +213,7 @@ final class PythonRuntime {
         begin(.pip(title))
         note("$ pip \(arguments.joined(separator: " "))")
         let code = await call("pip", Self.json(arguments))
+        await settleOutput()
         finish()
         note(code == 0 ? "■ pip 끝" : "■ pip 실패 (코드 \(code.map(String.init) ?? "?"))")
         return code
@@ -215,12 +222,21 @@ final class PythonRuntime {
     /// 순수 Python 패키지만 설치 (iPad에서는 내려받은 네이티브 확장을 읽을 수 없어서)
     @discardableResult
     func install(_ names: [String]) async -> Int? {
-        let target = Self.sitePackages.path(percentEncoded: false)
-        return await pip(["install", "--target", target, "--upgrade",
-                          "--only-binary=:all:", "--platform", "any", "--implementation", "py",
-                          "--python-version", "3.12", "--abi", "none",
-                          "--no-cache-dir", "--progress-bar", "off"] + names,
-                         title: "install \(names.joined(separator: " "))")
+        await pip(Self.installArguments + names, title: "install \(names.joined(separator: " "))")
+    }
+
+    /// 프로젝트의 requirements.txt에 적힌 패키지를 설치
+    @discardableResult
+    func install(requirements file: URL) async -> Int? {
+        await pip(Self.installArguments + ["-r", file.path(percentEncoded: false)],
+                  title: "install -r \(file.lastPathComponent)")
+    }
+
+    private static var installArguments: [String] {
+        ["install", "--target", sitePackages.path(percentEncoded: false), "--upgrade",
+         "--only-binary=:all:", "--platform", "any", "--implementation", "py",
+         "--python-version", "3.12", "--abi", "none",
+         "--no-cache-dir", "--progress-bar", "off"]
     }
 
     @discardableResult
@@ -228,15 +244,17 @@ final class PythonRuntime {
         await pip(["uninstall", "-y", name], title: "uninstall \(name)")
     }
 
+    /// 설치된 패키지 (봇이 도는 중에도 볼 수 있음)
     func installedPackages() async -> [Package] {
-        guard await start() else { return [] }
-        let json = await thread.perform { () -> String? in
-            guard let reply = lapy_call("laena_runtime", "packages", "") else { return nil }
-            defer { free(reply) }
-            return String(cString: reply)
-        }
-        guard let json else { return [] }
+        guard await start(), let json = await sideCall("packages", "") else { return [] }
         return (try? JSONDecoder().decode([Package].self, from: Data(json.utf8))) ?? []
+    }
+
+    /// zip을 폴더에 풂 (Python의 zipfile, 봇이 도는 중에도 됨). 푼 파일 수, 실패하면 nil
+    func extract(zip: URL, to folder: URL) async -> Int? {
+        guard await start() else { return nil }
+        let job = Self.json(["zip": zip.path(percentEncoded: false), "dest": folder.path(percentEncoded: false)])
+        return await sideCall("unzip", job).flatMap { Int($0) }
     }
 
     /// 실행 중인 스크립트에 KeyboardInterrupt (asyncio 봇은 바로, time.sleep 중이면 깨어날 때 멈춤)
@@ -260,6 +278,23 @@ final class PythonRuntime {
             return String(cString: reply)
         }
         return reply.flatMap { Int($0) }
+    }
+
+    /// 파이프에 남은 마지막 출력이 콘솔에 먼저 붙도록 잠깐 기다림 (끝 안내가 출력보다 앞서지 않게)
+    private func settleOutput() async {
+        try? await Task.sleep(for: .milliseconds(60))
+    }
+
+    /// 주 Python 스레드가 스크립트로 바빠도 짧게 GIL을 나눠 받아 부름
+    private func sideCall(_ function: String, _ argument: String) async -> String? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let reply = lapy_call_side("laena_runtime", function, argument)
+                let text = reply.map { String(cString: $0) }
+                free(reply)
+                continuation.resume(returning: text)
+            }
+        }
     }
 
     private func begin(_ activity: Activity) {

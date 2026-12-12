@@ -1,19 +1,60 @@
 import SwiftUI
 
-/// Python: 스크립트를 고르고 고쳐서 바로 실행. 아래에 콘솔, 왼쪽에 파일·패키지·비밀 값
+/// Python: 프로젝트(폴더)를 열고, 그 안의 파일을 고쳐서 바로 실행. 아래에 콘솔, 왼쪽에 파일·패키지·비밀 값
 struct PythonRootView: View {
     @State private var runtime = PythonRuntime.shared
     @State private var workspace = PythonWorkspace.shared
     @State private var secrets = PythonSecrets.shared
+    @Environment(\.scenePhase) private var scenePhase
 
-    @State private var selected: URL?
-    @State private var text = ""
-    @State private var loadedFile: URL?
+    @State private var showProjects = false
     @State private var showPackages = false
     @State private var showSecrets = false
-    @State private var showNewFile = false
-    @State private var newFileName = ""
+    @State private var request: NameRequest?
+    @State private var name = ""
     @State private var confirmDelete: URL?
+    /// 접어 둔 폴더 (처음엔 모두 펼침)
+    @State private var collapsed: Set<URL> = []
+
+    /// 이름을 물어보는 알림
+    enum NameRequest: Identifiable {
+        case newFile(URL)
+        case newFolder(URL)
+        case rename(URL)
+
+        var id: String {
+            switch self {
+            case .newFile(let url): "file:\(url.path())"
+            case .newFolder(let url): "folder:\(url.path())"
+            case .rename(let url): "rename:\(url.path())"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .newFile: "새 파일"
+            case .newFolder: "새 폴더"
+            case .rename(let url): "'\(url.lastPathComponent)' 이름 바꾸기"
+            }
+        }
+
+        var placeholder: String {
+            switch self {
+            case .newFile: "이름 (예: utils.py)"
+            case .newFolder: "이름 (예: cogs)"
+            case .rename: "새 이름"
+            }
+        }
+
+        var button: String {
+            switch self {
+            case .newFile, .newFolder: "만들기"
+            case .rename: "바꾸기"
+            }
+        }
+    }
+
+    private var editor: PythonEditor { workspace.editor }
 
     var body: some View {
         NavigationSplitView {
@@ -22,43 +63,45 @@ struct PythonRootView: View {
             detail
         }
         .task {
-            workspace.addSamplesIfEmpty()
-            if selected == nil { selected = workspace.files.first }
+            workspace.prepare()
             await runtime.start()
         }
-        .onChange(of: selected, initial: true) { old, new in
-            if let old, old != new { save(to: old) }
-            load(new)
-        }
         // 고치면 잠깐 뒤 저장 (파일 앱에서도 바로 보이게)
-        .task(id: text) {
+        .task(id: editor.text) {
             try? await Task.sleep(for: .milliseconds(700))
-            guard !Task.isCancelled, let loadedFile else { return }
-            save(to: loadedFile)
+            guard !Task.isCancelled else { return }
+            editor.save()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { workspace.refresh() } else { editor.save() }
+        }
+        .onDisappear { editor.save() }
+        .sheet(isPresented: $showProjects) {
+            NavigationStack { PythonProjectsView(workspace: workspace, runtime: runtime) }
         }
         .sheet(isPresented: $showPackages) {
-            NavigationStack { PythonPackagesView(runtime: runtime) }
+            NavigationStack {
+                PythonPackagesView(runtime: runtime, requirements: workspace.currentRequirements,
+                                   projectName: workspace.current?.name)
+            }
         }
         .sheet(isPresented: $showSecrets) {
-            NavigationStack { PythonSecretsView(secrets: secrets) }
+            NavigationStack { PythonSecretsView(secrets: secrets, project: workspace.current) }
         }
-        .alert("새 스크립트", isPresented: $showNewFile) {
-            TextField("이름 (예: my_bot.py)", text: $newFileName)
+        .alert(Text(request?.title ?? ""),
+               isPresented: Binding(get: { request != nil }, set: { if !$0 { request = nil } }),
+               presenting: request) { request in
+            TextField(request.placeholder, text: $name)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("만들기") {
-                if let url = workspace.create(named: newFileName) { selected = url }
-            }
+            Button(request.button) { commit(request) }
             Button("취소", role: .cancel) {}
         }
-        .confirmationDialog("\(confirmDelete?.lastPathComponent ?? "")을(를) 지울까요? 되돌릴 수 없습니다.",
+        .confirmationDialog(deleteMessage,
                             isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
                             titleVisibility: .visible) {
             Button("지우기", role: .destructive) {
-                if let url = confirmDelete {
-                    if url == selected { selected = nil; loadedFile = nil; text = "" }
-                    workspace.delete(url)
-                }
+                if let url = confirmDelete { workspace.delete(url) }
             }
         }
     }
@@ -66,19 +109,42 @@ struct PythonRootView: View {
     // MARK: 왼쪽
 
     private var sidebar: some View {
-        List(selection: $selected) {
+        List(selection: fileSelection) {
             Section {
-                ForEach(workspace.files, id: \.self) { url in
-                    Label(url.lastPathComponent, systemImage: url.pathExtension == "py" ? "doc.text" : "doc")
-                        .tag(url)
-                        .contextMenu {
-                            Button("지우기", systemImage: "trash", role: .destructive) { confirmDelete = url }
+                Button {
+                    showProjects = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "folder.fill")
+                            .font(.title2)
+                            .foregroundStyle(LAenaModule.python.color)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(workspace.current?.name ?? "프로젝트 없음")
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            Text("프로젝트 \(workspace.projects.count)개 · 바꾸기·새로 만들기·가져오기")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down")
+                            .foregroundStyle(.secondary)
+                    }
                 }
-            } header: {
-                Text("스크립트")
-            } footer: {
-                Text("파일 앱의 LAena › Python 폴더와 같습니다. Mac에서 쓴 .py 파일을 넣어도 여기에 보여요.")
+                .accessibilityLabel("프로젝트 \(workspace.current?.name ?? "없음"), 다른 프로젝트 열기")
+            }
+
+            if let project = workspace.current {
+                Section {
+                    if workspace.tree.isEmpty {
+                        Text("파일이 없습니다. 위쪽 + 로 만드세요.").foregroundStyle(.secondary)
+                    }
+                    rows(workspace.tree, project: project)
+                } header: {
+                    Text("파일")
+                } footer: {
+                    Text("파일 앱의 LAena › Python › \(project.name) 폴더와 같습니다. ▶는 시작 파일(\(project.main))부터 실행해요.")
+                }
             }
 
             Section {
@@ -91,7 +157,7 @@ struct PythonRootView: View {
                     showSecrets = true
                 } label: {
                     LabeledContent {
-                        Text("\(secrets.names.count)개").foregroundStyle(.secondary)
+                        Text("\(secrets.count(project: workspace.current?.id))개").foregroundStyle(.secondary)
                     } label: {
                         Label("비밀 값", systemImage: "key")
                     }
@@ -115,82 +181,224 @@ struct PythonRootView: View {
         .navigationTitle(LAenaModule.python.name)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    newFileName = ""
-                    showNewFile = true
+                Menu {
+                    if let project = workspace.current {
+                        Button("새 파일", systemImage: "doc.badge.plus") { ask(.newFile(project.url)) }
+                        Button("새 폴더", systemImage: "folder.badge.plus") { ask(.newFolder(project.url)) }
+                        Divider()
+                    }
+                    Button("새 프로젝트…", systemImage: "plus.rectangle.on.folder") { showProjects = true }
                 } label: {
                     Image(systemName: "plus")
                 }
-                .accessibilityLabel("새 스크립트")
+                .accessibilityLabel("새로 만들기")
             }
         }
-        .onAppear { workspace.refresh() }
         .refreshable { workspace.refresh() }
+    }
+
+    /// 파일 트리 (폴더는 펼치고 접을 수 있음)
+    private func rows(_ nodes: [PythonFileNode], project: PythonProject) -> AnyView {
+        AnyView(ForEach(nodes) { node in
+            if let children = node.children {
+                DisclosureGroup(isExpanded: expansion(node.url)) {
+                    if children.isEmpty {
+                        Text("비어 있음").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    rows(children, project: project)
+                } label: {
+                    Label(node.name, systemImage: "folder")
+                        .contextMenu { folderMenu(node.url) }
+                }
+            } else {
+                let isMain = PythonWorkspace.isSame(node.url, project.mainURL)
+                fileRow(node.url, isMain: isMain)
+                    .tag(node.url)
+                    .contextMenu { fileMenu(node.url, isMain: isMain) }
+            }
+        })
+    }
+
+    private func fileRow(_ url: URL, isMain: Bool) -> some View {
+        HStack {
+            Label(url.lastPathComponent, systemImage: Self.symbol(for: url))
+            Spacer()
+            if isMain {
+                Text("시작")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.green.opacity(0.2), in: Capsule())
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("시작 파일")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func fileMenu(_ url: URL, isMain: Bool) -> some View {
+        if url.pathExtension == "py" {
+            Button("이 파일 실행", systemImage: "play") { run(url) }
+                .disabled(runtime.isBusy || runtime.phase != .ready)
+            if !isMain {
+                Button("시작 파일로 지정", systemImage: "flag") { workspace.setMain(url) }
+            }
+        }
+        Button("이름 바꾸기", systemImage: "pencil") { ask(.rename(url)) }
+        Button("지우기", systemImage: "trash", role: .destructive) { confirmDelete = url }
+    }
+
+    @ViewBuilder
+    private func folderMenu(_ url: URL) -> some View {
+        Button("이 안에 새 파일", systemImage: "doc.badge.plus") { ask(.newFile(url)) }
+        Button("이 안에 새 폴더", systemImage: "folder.badge.plus") { ask(.newFolder(url)) }
+        Button("이름 바꾸기", systemImage: "pencil") { ask(.rename(url)) }
+        Button("지우기", systemImage: "trash", role: .destructive) { confirmDelete = url }
     }
 
     // MARK: 오른쪽
 
     @ViewBuilder
     private var detail: some View {
-        if let selected {
-            GeometryReader { geometry in
-                VStack(spacing: 0) {
-                    PythonCodeEditor(text: $text)
-                    Divider()
-                    PythonConsoleView(runtime: runtime)
-                        .frame(height: max(180, geometry.size.height * 0.4))
-                }
-            }
-            .navigationTitle(selected.lastPathComponent)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    if runtime.activity != nil {
-                        Button {
-                            runtime.stop()
-                        } label: {
-                            Label("중지", systemImage: "stop.fill")
-                        }
-                        .tint(.red)
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                if let file = editor.file {
+                    if let problem = editor.problem {
+                        ContentUnavailableView(file.lastPathComponent, systemImage: "doc.questionmark",
+                                               description: Text(problem))
                     } else {
-                        Button {
-                            run(selected)
-                        } label: {
-                            Label("실행", systemImage: "play.fill")
-                        }
-                        .disabled(selected.pathExtension != "py" || runtime.phase != .ready)
+                        PythonCodeEditor(text: Binding(get: { editor.text }, set: { editor.text = $0 }))
+                            .id(file)
                     }
+                } else if workspace.current != nil {
+                    ContentUnavailableView("파일을 고르세요", systemImage: "doc.text",
+                                           description: Text("왼쪽에서 고르거나 + 로 새로 만듭니다."))
+                } else {
+                    ContentUnavailableView("프로젝트가 없습니다", systemImage: "folder",
+                                           description: Text("왼쪽 위 프로젝트 버튼에서 새로 만들거나 가져옵니다."))
                 }
+                Divider()
+                PythonConsoleView(runtime: runtime)
+                    .frame(height: max(180, geometry.size.height * 0.4))
             }
-        } else {
-            ContentUnavailableView("스크립트를 고르세요", systemImage: "chevron.left.forwardslash.chevron.right",
-                                   description: Text("왼쪽에서 고르거나 + 로 새로 만듭니다."))
+        }
+        .navigationTitle(editor.file.map(workspace.displayPath) ?? workspace.current?.name ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                runButton
+            }
         }
     }
 
-    // MARK: 파일
-
-    private func load(_ url: URL?) {
-        loadedFile = url
-        text = url.map(workspace.read) ?? ""
+    @ViewBuilder
+    private var runButton: some View {
+        if runtime.activity != nil {
+            Button {
+                runtime.stop()
+            } label: {
+                Label("중지", systemImage: "stop.fill")
+            }
+            .tint(.red)
+        } else if let target = workspace.runTarget {
+            Group {
+                if let file = editor.file, file.pathExtension == "py", !PythonWorkspace.isSame(file, target) {
+                    // 기본은 시작 파일, 길게 누르면 지금 연 파일도 실행
+                    Menu {
+                        Button("\(workspace.displayPath(target)) 실행 (시작 파일)", systemImage: "play.fill") { run(target) }
+                        Button("\(workspace.displayPath(file)) 실행 (지금 파일)", systemImage: "play") { run(file) }
+                    } label: {
+                        runLabel(target)
+                    } primaryAction: {
+                        run(target)
+                    }
+                } else {
+                    Button {
+                        run(target)
+                    } label: {
+                        runLabel(target)
+                    }
+                }
+            }
+            .disabled(runtime.phase != .ready)
+            .accessibilityLabel("\(target.lastPathComponent) 실행")
+        }
     }
 
-    private func save(to url: URL) {
-        guard url == loadedFile else { return }
-        if workspace.read(url) != text { workspace.write(text, to: url) }
+    /// ▶와 실행할 파일 이름을 같이 보여 줌 (지금 연 파일이 아니라 시작 파일이 돈다는 걸 알 수 있게)
+    private func runLabel(_ target: URL) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "play.fill")
+            Text(target.lastPathComponent).lineLimit(1)
+        }
+        .padding(.horizontal, 4)
     }
 
-    private func run(_ url: URL) {
-        save(to: url)
-        Task { await runtime.run(url, environment: secrets.environment) }
+    // MARK: 동작
+
+    private var fileSelection: Binding<URL?> {
+        Binding(get: { editor.file }, set: { if let url = $0 { workspace.openFile(url) } })
+    }
+
+    private func expansion(_ url: URL) -> Binding<Bool> {
+        Binding(get: { !collapsed.contains(url) },
+                set: { open in if open { collapsed.remove(url) } else { collapsed.insert(url) } })
+    }
+
+    private func ask(_ next: NameRequest) {
+        if case .rename(let url) = next { name = url.lastPathComponent } else { name = "" }
+        request = next
+    }
+
+    private func commit(_ request: NameRequest) {
+        switch request {
+        case .newFile(let parent):
+            collapsed.remove(parent)
+            workspace.createFile(named: name, in: parent)
+        case .newFolder(let parent):
+            collapsed.remove(parent)
+            workspace.createFolder(named: name, in: parent)
+        case .rename(let url):
+            _ = workspace.rename(url, to: name)
+        }
+    }
+
+    private var deleteMessage: String {
+        guard let url = confirmDelete else { return "" }
+        var folder: ObjCBool = false
+        FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &folder)
+        return folder.boolValue
+            ? "'\(url.lastPathComponent)' 폴더와 안의 파일을 모두 지울까요? 되돌릴 수 없습니다."
+            : "'\(url.lastPathComponent)'을(를) 지울까요? 되돌릴 수 없습니다."
+    }
+
+    private func run(_ file: URL) {
+        guard let project = workspace.current else { return }
+        editor.save()
+        let title = "\(project.name) › \(workspace.displayPath(file))"
+        let environment = secrets.environment(project: project.id)
+        Task { await runtime.run(file, in: project.url, title: title, environment: environment) }
+    }
+
+    private static func symbol(for url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "py": "doc.text"
+        case "json": "curlybraces"
+        case "txt", "md", "cfg", "ini", "toml", "yaml", "yml", "env": "doc.plaintext"
+        case "png", "jpg", "jpeg", "gif", "webp": "photo"
+        default: "doc"
+        }
     }
 }
 
 // MARK: - 패키지
 
-/// pip로 순수 Python 패키지 설치·삭제
+/// pip로 순수 Python 패키지 설치·삭제 (모든 프로젝트가 같이 씀)
 struct PythonPackagesView: View {
     @Bindable var runtime: PythonRuntime
+    /// 지금 프로젝트의 requirements.txt (있으면)
+    var requirements: URL?
+    var projectName: String?
     @Environment(\.dismiss) private var dismiss
 
     @State private var packages: [PythonRuntime.Package] = []
@@ -199,6 +407,30 @@ struct PythonPackagesView: View {
 
     var body: some View {
         List {
+            if let requirements {
+                Section {
+                    let wanted = Self.requirementNames(requirements)
+                    if wanted.isEmpty {
+                        Text("적힌 패키지가 없습니다.").foregroundStyle(.secondary)
+                    } else {
+                        Text(wanted.joined(separator: ", ")).font(.body.monospaced())
+                    }
+                    Button {
+                        Task {
+                            await runtime.install(requirements: requirements)
+                            await reload()
+                        }
+                    } label: {
+                        Label("requirements.txt 설치", systemImage: "arrow.down.circle")
+                    }
+                    .disabled(runtime.isBusy || wanted.isEmpty)
+                } header: {
+                    Text(projectName.map { "\($0) 프로젝트에 필요한 것" } ?? "프로젝트에 필요한 것")
+                } footer: {
+                    Text("프로젝트 폴더의 requirements.txt에 적힌 패키지를 한 번에 설치합니다.")
+                }
+            }
+
             Section {
                 HStack {
                     TextField("패키지 이름 (예: discord.py)", text: $name)
@@ -219,7 +451,7 @@ struct PythonPackagesView: View {
             } header: {
                 Text("설치")
             } footer: {
-                Text("순수 Python 패키지만 설치됩니다. iPad는 내려받은 네이티브 코드를 실행할 수 없어서 numpy처럼 C 확장만 있는 패키지는 안 돼요. 여러 개는 띄어서 적습니다.")
+                Text("순수 Python 패키지만 설치됩니다. iPad는 내려받은 네이티브 코드를 실행할 수 없어서 numpy처럼 C 확장만 있는 패키지는 안 돼요. 여러 개는 띄어서 적습니다. 설치한 패키지는 모든 프로젝트가 같이 씁니다.")
             }
 
             Section("자주 쓰는 것") {
@@ -285,6 +517,15 @@ struct PythonPackagesView: View {
         packages = await runtime.installedPackages()
         loading = false
     }
+
+    /// requirements.txt의 패키지 줄 (주석·옵션 줄은 뺌)
+    private static func requirementNames(_ url: URL) -> [String] {
+        let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        return text.split(whereSeparator: \.isNewline)
+            .map { $0.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? "" }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("-") }
+    }
 }
 
 // MARK: - 비밀 값
@@ -292,30 +533,23 @@ struct PythonPackagesView: View {
 /// 스크립트에 넘길 토큰·키. os.environ["이름"]으로 읽음
 struct PythonSecretsView: View {
     @Bindable var secrets: PythonSecrets
+    var project: PythonProject?
     @Environment(\.dismiss) private var dismiss
 
     @State private var name = ""
     @State private var value = ""
+    @State private var onlyThisProject = true
     @State private var problem: String?
 
     var body: some View {
         Form {
-            Section {
-                ForEach(secrets.names, id: \.self) { key in
-                    LabeledContent(key, value: secrets.preview(key))
-                        .font(.body.monospaced())
-                        .swipeActions {
-                            Button("지우기", role: .destructive) { secrets.remove(key) }
-                        }
-                }
-                if secrets.names.isEmpty {
-                    Text("아직 없습니다.").foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("저장된 값")
-            } footer: {
-                Text("스크립트에서 os.environ[\"이름\"]으로 읽습니다. 값은 이 iPad의 키체인에 있고, 스크립트를 실행하는 동안에만 환경 변수로 들어갑니다.")
+            if let project {
+                savedSection(project: project.id,
+                             header: "\(project.name) 프로젝트만",
+                             footer: "이 프로젝트를 실행할 때만 들어갑니다. 아래 '모든 프로젝트'와 이름이 같으면 이 값이 쓰입니다.")
             }
+            savedSection(project: nil, header: "모든 프로젝트",
+                         footer: "스크립트에서 os.environ[\"이름\"]으로 읽습니다. 값은 이 iPad의 키체인에 있고, 스크립트를 실행하는 동안에만 환경 변수로 들어갑니다.")
 
             Section {
                 TextField("이름 (예: DISCORD_TOKEN)", text: $name)
@@ -325,6 +559,12 @@ struct PythonSecretsView: View {
                 SecureField("값", text: $value)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                if let project {
+                    Picker("쓰는 곳", selection: $onlyThisProject) {
+                        Text("\(project.name)만").tag(true)
+                        Text("모든 프로젝트").tag(false)
+                    }
+                }
                 if let problem {
                     Text(problem).font(.footnote).foregroundStyle(.orange)
                 }
@@ -334,7 +574,8 @@ struct PythonSecretsView: View {
                         problem = "이름은 영문·숫자·밑줄(_)만 쓰고 숫자로 시작할 수 없습니다."
                         return
                     }
-                    if secrets.set(value.trimmingCharacters(in: .whitespacesAndNewlines), for: key) {
+                    let scope = onlyThisProject ? project?.id : nil
+                    if secrets.set(value.trimmingCharacters(in: .whitespacesAndNewlines), for: key, project: scope) {
                         name = ""
                         value = ""
                         problem = nil
@@ -346,7 +587,7 @@ struct PythonSecretsView: View {
             } header: {
                 Text("추가하거나 바꾸기")
             } footer: {
-                Text("같은 이름으로 저장하면 값을 바꿉니다.")
+                Text("같은 곳에 같은 이름으로 저장하면 값을 바꿉니다.")
             }
         }
         .navigationTitle("비밀 값")
@@ -355,6 +596,26 @@ struct PythonSecretsView: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button("완료") { dismiss() }
             }
+        }
+    }
+
+    private func savedSection(project: String?, header: String, footer: String) -> some View {
+        Section {
+            let names = secrets.names(project: project)
+            ForEach(names, id: \.self) { key in
+                LabeledContent(key, value: secrets.preview(key, project: project))
+                    .font(.body.monospaced())
+                    .swipeActions {
+                        Button("지우기", role: .destructive) { secrets.remove(key, project: project) }
+                    }
+            }
+            if names.isEmpty {
+                Text("아직 없습니다.").foregroundStyle(.secondary)
+            }
+        } header: {
+            Text(header)
+        } footer: {
+            Text(footer)
         }
     }
 }

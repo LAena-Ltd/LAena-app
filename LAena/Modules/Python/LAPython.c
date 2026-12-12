@@ -59,10 +59,8 @@ int lapy_initialize(const char *home, const char *const *paths, int pathCount,
     return 0;
 }
 
-char *lapy_call(const char *module, const char *function, const char *argument) {
-    if (!initialized) return NULL;
-    PyEval_RestoreThread(saved_state);
-
+/// GIL을 쥔 상태에서 module.function(argument)를 부름
+static char *call_locked(const char *module, const char *function, const char *argument) {
     char *result = NULL;
     PyObject *mod = PyImport_ImportModule(module);
     PyObject *value = NULL;
@@ -87,8 +85,22 @@ char *lapy_call(const char *module, const char *function, const char *argument) 
             PyErr_Print();
         }
     }
+    return result;
+}
 
+char *lapy_call(const char *module, const char *function, const char *argument) {
+    if (!initialized) return NULL;
+    PyEval_RestoreThread(saved_state);
+    char *result = call_locked(module, function, argument);
     saved_state = PyEval_SaveThread();
+    return result;
+}
+
+char *lapy_call_side(const char *module, const char *function, const char *argument) {
+    if (!initialized) return NULL;
+    PyGILState_STATE gil = PyGILState_Ensure();
+    char *result = call_locked(module, function, argument);
+    PyGILState_Release(gil);
     return result;
 }
 

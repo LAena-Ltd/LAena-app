@@ -75,10 +75,15 @@ def setup(argument):
 
 
 def run(argument):
-    """스크립트 파일 하나를 __main__으로 실행하고 종료 코드를 돌려줌"""
+    """프로젝트의 파일 하나를 __main__으로 실행하고 종료 코드를 돌려줌.
+
+    작업 폴더와 import 위치는 프로젝트 폴더(root)라서, 하위 폴더의 파일을 실행해도
+    프로젝트 맨 위의 모듈을 import할 수 있습니다.
+    """
     job = json.loads(argument)
     path = job["path"]
     folder = os.path.dirname(path)
+    root = job.get("root") or folder
     env = job.get("env", {})
 
     saved_env = {key: os.environ.get(key) for key in env}
@@ -86,8 +91,9 @@ def run(argument):
     before = set(sys.modules)
     os.environ.update(env)
     sys.argv = [path] + job.get("args", [])
-    sys.path.insert(0, folder)
-    os.chdir(folder)
+    for entry in reversed(list(dict.fromkeys([folder, root]))):
+        sys.path.insert(0, entry)
+    os.chdir(root)
 
     code = 0
     try:
@@ -114,13 +120,37 @@ def run(argument):
                 os.environ[key] = value
         sys.argv = saved_argv
         sys.path[:] = saved_path
-        # 스크립트 폴더의 모듈은 다음 실행 때 새로 읽게 (고친 내용이 반영되도록)
+        # 프로젝트의 모듈은 다음 실행 때 새로 읽게 (고친 내용이 반영되고, 다른 프로젝트의 같은 이름 모듈과 섞이지 않도록)
+        prefixes = tuple(os.path.join(entry, "") for entry in (root, folder))
         for name in set(sys.modules) - before:
             module = sys.modules.get(name)
-            if (getattr(module, "__file__", None) or "").startswith(folder):
+            if (getattr(module, "__file__", None) or "").startswith(prefixes):
                 sys.modules.pop(name, None)
         _flush()
     return str(code)
+
+
+_SKIPPED = {"__MACOSX", ".git", ".venv", "venv", "__pycache__", "node_modules", ".DS_Store"}
+
+
+def unzip(argument):
+    """zip을 폴더에 풀고 푼 파일 수를 돌려줌 (폴더 밖으로 나가는 경로, 맥 찌꺼기, 가상환경·.git은 건너뜀)"""
+    job = json.loads(argument)
+    dest = os.path.realpath(job["dest"])
+    os.makedirs(dest, exist_ok=True)
+    count = 0
+    with zipfile.ZipFile(job["zip"]) as archive:
+        for info in archive.infolist():
+            parts = [part for part in info.filename.replace("\\", "/").split("/") if part]
+            if not parts or any(part in _SKIPPED or part.startswith("._") for part in parts):
+                continue
+            target = os.path.realpath(os.path.join(dest, *parts))
+            if not target.startswith(os.path.join(dest, "")):
+                continue
+            archive.extract(info, dest)
+            if not info.is_dir():
+                count += 1
+    return str(count)
 
 
 def pip(argument):

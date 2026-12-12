@@ -32,9 +32,12 @@
   `API 직접 분석`은 iPad에서 그림을 Gemini로 보내 한국어 설명을 받습니다. 갤러리 설정 › API 직접 분석에서 Gemini API 키와 모델, 페르소나를 설정합니다. AI 코멘트는 Markdown과 LaTeX 수식을 렌더링합니다.
   한국 통신망에서는 danbooru.donmai.us · konachan.com · gelbooru.com 접속이 막혀 있어 yande.re가 기본입니다.
 - **Python 탭**: iPad 안의 Python 3.12(BeeWare Python-Apple-support)로 스크립트를 쓰고 바로 실행합니다. 출력은 콘솔에, ■로 KeyboardInterrupt.
-  스크립트는 `Documents/Python`(파일 앱의 LAena › Python), pip 패키지는 `Application Support/Python/site-packages`.
+  프로젝트는 `Documents/Python/<이름>` 폴더 하나씩(파일 앱의 LAena › Python), 설정(id·시작 파일)은 그 안 `.laena.json`.
+  ▶는 시작 파일을 프로젝트 폴더를 작업 폴더·import 위치로 해서 실행합니다. 폴더·zip·.py를 새 프로젝트로 가져올 수 있습니다.
+  pip 패키지는 모든 프로젝트가 같이 쓰는 `Application Support/Python/site-packages`, 프로젝트의 `requirements.txt`로 한 번에 설치.
   pip는 순수 Python wheel만 받습니다 (기기에서는 내려받은 네이티브 확장을 읽을 수 없음). discord.py는 3.12에서 그대로 설치됩니다.
-  `비밀 값`(키체인)은 실행하는 동안에만 환경 변수로 넘어갑니다. iOS 백그라운드 제한 때문에 봇은 LAena가 떠 있는 동안만 돕니다.
+  `비밀 값`(키체인)은 실행하는 동안에만 환경 변수로 넘어갑니다. 모든 프로젝트용과 한 프로젝트용이 있고 이름이 겹치면 프로젝트 값이 이깁니다.
+  iOS 백그라운드 제한 때문에 봇은 LAena가 떠 있는 동안만 돕니다.
 - **설정**: 테마(기본 다크), PadDesk 설정, Tiger 보관 설정.
 
 **LAena Host (Mac, macOS 15+)**

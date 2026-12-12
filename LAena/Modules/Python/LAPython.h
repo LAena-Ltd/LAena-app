@@ -1,5 +1,5 @@
 // iPad에 넣은 CPython(3.12)을 Swift에서 쓰기 위한 작은 C 함수들.
-// 모든 함수는 lapy_interrupt를 빼고 같은 스레드(PythonRuntime의 전용 스레드)에서 불러야 합니다.
+// lapy_initialize와 lapy_call은 같은 스레드(PythonRuntime의 전용 스레드)에서 불러야 합니다.
 #ifndef LAPython_h
 #define LAPython_h
 
@@ -12,6 +12,9 @@ int lapy_initialize(const char *home, const char *const *paths, int pathCount,
 /// `module.function(argument)`를 부르고 결과(문자열)를 돌려줌. 결과는 free()로 풀어야 함.
 /// 예외가 나면 sys.stderr에 출력하고 NULL. SystemExit도 여기서 막아 앱이 꺼지지 않게 함
 char *lapy_call(const char *module, const char *function, const char *argument);
+
+/// lapy_call과 같지만 아무 스레드에서나 부를 수 있음 (스크립트가 도는 동안에도 GIL을 나눠 받아 짧은 일을 함)
+char *lapy_call_side(const char *module, const char *function, const char *argument);
 
 /// 실행 중인 Python 코드에 KeyboardInterrupt를 보냄 (아무 스레드에서나 불러도 됨)
 void lapy_interrupt(void);

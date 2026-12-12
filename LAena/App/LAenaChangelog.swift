@@ -21,6 +21,13 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.5.1", date: "2026년 12월 12일", changes: [
+            .init(kind: .new, module: .python, text: "프로젝트: 폴더 하나가 프로젝트 하나입니다. 왼쪽 위 프로젝트 버튼에서 여러 프로젝트를 만들고 바꿔 열 수 있고, 마지막에 보던 파일로 다시 열어요."),
+            .init(kind: .new, module: .python, text: "프로젝트 안에 파일과 폴더를 여러 개 두고 서로 import할 수 있습니다. ▶는 시작 파일(main.py)부터 실행하고, 길게 누르면 지금 연 파일만 실행해요."),
+            .init(kind: .new, module: .python, text: "불러오기: 파일 앱의 폴더, GitHub에서 받은 zip, .py 파일을 새 프로젝트로 가져옵니다. 이름 바꾸기·복제·지우기도 됩니다."),
+            .init(kind: .new, module: .python, text: "비밀 값을 프로젝트마다 따로 둘 수 있어 봇 프로젝트마다 다른 DISCORD_TOKEN을 씁니다. requirements.txt가 있으면 패키지 화면에서 한 번에 설치해요."),
+            .init(kind: .improved, module: .python, text: "1.5에서 만든 스크립트는 '내 스크립트' 프로젝트로 옮겨 둡니다."),
+        ]),
         LAenaRelease(version: "1.5", date: "2026년 12월 11일", changes: [
             .init(kind: .new, module: .python, text: "새 앱 Python: iPad 안에서 Python 3.12 스크립트를 쓰고 ▶로 바로 실행합니다. 출력은 아래 콘솔에 나오고, ■로 멈출 수 있어요."),
             .init(kind: .new, module: .python, text: "pip로 순수 Python 패키지를 설치합니다 (discord.py, requests 등). C 확장만 있는 패키지는 iPad에서 실행할 수 없어 설치되지 않습니다."),
