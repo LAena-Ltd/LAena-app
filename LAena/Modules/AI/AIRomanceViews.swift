@@ -250,7 +250,7 @@ struct AIRomanceMenu: View {
                 }
             }
             Button(room.isGroup ? "관계와 채팅 배경 설정" : "관계와 문체 설정", systemImage: "slider.horizontal.3", action: edit)
-            if !room.messages.isEmpty {
+            if room.lastContent != nil {
                 Menu("장면 넘기기", systemImage: "forward.end") {
                     Section("이전 장면의 기록은 기기에 남고 새 대화에 보내지 않아요.") {
                         ForEach(transitions, id: \.self) { line in

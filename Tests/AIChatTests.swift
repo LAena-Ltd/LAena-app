@@ -86,13 +86,14 @@ struct AIChatTests {
         print("PASS 프로필·초대 / 사진·키·검색 / 맥락 제한 / 발화자·중복·출처 검사")
 
         let id = group.id
+        precondition(app.room(id)!.messages.map(\.text) == ["별님이 초대되었습니다."])
         precondition(app.send("첫 번째", photo: Data([4, 5]), to: id))
         precondition(app.send("@LUKA, 반가워", photo: nil, to: id))
-        precondition(app.typing[id] == "루카" && app.room(id)!.messages[0].read == false)
+        precondition(app.typing[id] == "루카" && app.room(id)!.messages[1].read == false)
         try await Task.sleep(for: .milliseconds(1300))
         let first = await mock.turns
         precondition(first.count == 1 && first[0].messages.count == 2)
-        let messages = app.room(id)!.messages
+        let messages = app.room(id)!.recentContent(32)
         precondition(messages.count == 3 && messages[0].read && messages[1].read && messages[2].author == people[1].id)
         precondition(app.typing[id] == nil && app.room(solo.id)!.messages.isEmpty)
         app.resume(id)
@@ -107,10 +108,10 @@ struct AIChatTests {
         app.stop(id)
         precondition(app.send("실패", photo: nil, to: id))
         try await Task.sleep(for: .milliseconds(700))
-        precondition(app.failures[id] != nil && app.typing[id] == nil && app.room(id)!.messages.count == 6)
+        precondition(app.failures[id] != nil && app.typing[id] == nil && app.room(id)!.messages.count == 7)
         let reload = AIChatStore(directory: directory, readKey: { nil })
-        precondition(reload.profile(p.id)?.knowledge == "바다" && reload.room(id)?.messages.count == 6)
-        precondition(!reload.send("키 없음", photo: nil, to: id) && reload.room(id)?.messages.count == 6)
+        precondition(reload.profile(p.id)?.knowledge == "바다" && reload.room(id)?.messages.count == 7)
+        precondition(!reload.send("키 없음", photo: nil, to: id) && reload.room(id)?.messages.count == 7)
         let photo = AITurn.file(messages[0].photo!, at: directory)
         precondition(FileManager.default.fileExists(atPath: photo.path))
         reload.removeRoom(id)
@@ -118,12 +119,67 @@ struct AIChatTests {
         try reload.removeProfile(p)
         precondition(!FileManager.default.fileExists(atPath: avatar.path) && !FileManager.default.fileExists(atPath: photo.path))
         print("PASS 연속 전송 / 읽음·작성 중 / 수동 이어가기 / 취소·실패 / 재실행·사진 삭제")
+        try await membership()
         try await romance()
         try storyActions()
         try await freeChat()
         try builtInManagement()
         try await longTermMemory()
         try importedMemories()
+    }
+
+    @MainActor
+    private static func membership() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let mock = MockChat()
+        let store = AIChatStore(directory: base, readKey: { "test" }, transport: { turn, _ in try await mock.reply(turn) })
+        let a = store.profiles[0], b = store.profiles[1], c = store.profiles[2]
+        let id = try store.freeChat(with: a.id, romance: false)
+        var draft = store.room(id)!
+        precondition(draft.messages.isEmpty)
+        draft.members += [b.id, c.id]
+        try store.storeRoom(draft)
+        draft.search.toggle()
+        draft.members.swapAt(1, 2)
+        try store.storeRoom(draft)
+        let invited = store.room(id)!
+        precondition(invited.messages.map(\.text) == ["루카님이 초대되었습니다.", "소이님이 초대되었습니다."])
+        precondition(invited.messages.allSatisfy { $0.membership == .invited && !$0.mine && !$0.read })
+        precondition(invited.lastContent == nil && store.canResume(invited) && store.makeTurn(invited).messages.isEmpty)
+        let new = AIRoom(members: [a.id, b.id])
+        try store.storeRoom(new)
+        precondition(store.room(new.id)!.messages.map(\.membership) == [.invited, .invited])
+        precondition(store.send("@luka 요즘 무슨 음악 들어?", photo: nil, to: id))
+        draft.members.removeAll { $0 == c.id }
+        try store.storeRoom(draft)
+        let left = store.room(id)!
+        precondition(left.messages.last?.text == "소이님이 나갔습니다." && left.messages.last?.membership == .left)
+        precondition(left.lastContent?.read == false && store.canResume(left) && store.typing[id] == nil)
+        let turn = store.makeTurn(left)
+        precondition(!turn.continuing && turn.messages.count == 1 && turn.speakers.map(\.id) == [b.id])
+        let request = try AIGemini.makeRequest(turn, key: "mock")
+        let body = String(decoding: request.httpBody!, as: UTF8.self)
+        precondition(!body.contains("초대되었습니다") && !body.contains("나갔습니다"))
+        store.resume(id)
+        try await Task.sleep(for: .milliseconds(1250))
+        let calls = await mock.turns
+        let after = store.room(id)!
+        precondition(calls.count == 1 && after.messages[2].read && !after.messages[3].read && after.lastContent?.author == b.id)
+        draft.members = [b.id]
+        try store.storeRoom(draft)
+        let direct = store.room(id)!
+        precondition(direct.messages.last?.text == "하루님이 나갔습니다." && !store.canResume(direct))
+        precondition(store.makeTurn(direct).speakers.isEmpty && store.memory.items.isEmpty)
+        let custom = AIProfile(name: "봄", handle: "spring")
+        try store.storeProfile(custom, photo: nil)
+        draft.members.append(custom.id)
+        try store.storeRoom(draft)
+        try store.removeProfile(custom)
+        let restored = AIChatStore(directory: base, readKey: { nil }).room(id)!
+        precondition(restored.messages.suffix(2).map(\.text) == ["봄님이 초대되었습니다.", "봄님이 나갔습니다."])
+        precondition(restored.recentContent(32).count == 2 && restored.wasGroup == true)
+        print("PASS 초대·퇴장 안내 / 복수 초대·재저장 / 응답 취소와 읽음 / 자문자답 방지 / 프로필 삭제·재실행")
     }
 
     @MainActor
@@ -367,7 +423,7 @@ struct AIChatTests {
             change.members.append(p.id)
             try store.storeRoom(change)
             let cut = store.room(change.id)!
-            precondition(cut.messages.count == 2 && cut.messages.last?.chapter == .transition)
+            precondition(cut.messages.count == 3 && cut.lastContent?.chapter == .transition && cut.messages.last?.membership == .invited)
             let next = AITurn(room: cut, members: store.members(cut), user: "me", model: "gemini-3.8-flash", directory: base, continuing: true)
             precondition(next.afterCut && next.messages.count == 1 && next.messages.first?.photo == nil)
         }
@@ -413,7 +469,8 @@ struct AIChatTests {
         let final = AIChatStore(directory: base, readKey: { nil })
         precondition(final.archive.profiles.allSatisfy { $0.id != builtIn.id } && !final.archive.enabled(key))
         precondition(!FileManager.default.fileExists(atPath: avatar.path) && !FileManager.default.fileExists(atPath: photo.path))
-        precondition(final.room(group.id)?.messages.count == 1 && final.room(group.id)?.members == [mine.id])
+        precondition(final.room(group.id)?.messages.count == 2 && final.room(group.id)?.members == [mine.id])
+        precondition(final.room(group.id)?.messages.last?.text == "\(builtIn.name) (\(builtIn.mention))님이 나갔습니다.")
         let reopened = try final.freeChat(with: mine.id, romance: false)
         precondition(reopened == ownRoom && final.profile(mine.id)?.avatar == mine.avatar)
         let story = AIRomanceStory.all[0]

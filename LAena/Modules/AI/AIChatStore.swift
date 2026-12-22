@@ -89,7 +89,7 @@ final class AIChatStore {
     }
 
     var profiles: [AIProfile] { archive.profiles.filter { archive.enabled($0.builtInKey) } }
-    var rooms: [AIRoom] { archive.rooms.filter { !members($0).isEmpty } }
+    var rooms: [AIRoom] { archive.rooms.filter { !members($0).isEmpty }.sorted { $0.updated > $1.updated } }
 
     func profile(_ id: UUID) -> AIProfile? {
         archive.profiles.first { $0.id == id && archive.enabled($0.builtInKey) }
@@ -135,11 +135,11 @@ final class AIChatStore {
             next.memory?.removeOwner(person.id)
             for i in next.rooms.indices.reversed() where next.rooms[i].members.contains(person.id) {
                 affected.append(next.rooms[i].id)
-                next.rooms[i].members.removeAll { $0 == person.id }
-                if next.rooms[i].members.isEmpty {
+                let remaining = next.rooms[i].members.filter { $0 != person.id }
+                if remaining.isEmpty {
                     files += next.rooms.remove(at: i).messages.compactMap(\.photo)
                 } else {
-                    next.rooms[i].wasGroup = true
+                    updateMembers(in: &next.rooms[i], to: remaining)
                 }
             }
         }
@@ -201,7 +201,10 @@ final class AIChatStore {
             throw ValidationError("이 AI만 있는 채팅방에 다른 AI를 초대하거나 해당 방을 먼저 삭제해 주세요.")
         }
         let affected = next.rooms.indices.filter { next.rooms[$0].members.contains(profile.id) }
-        for i in affected { next.rooms[i].members.removeAll { $0 == profile.id } }
+        for i in affected {
+            let remaining = next.rooms[i].members.filter { $0 != profile.id }
+            updateMembers(in: &next.rooms[i], to: remaining)
+        }
         next.profiles.removeAll { $0.id == profile.id }
         next.memory?.removeOwner(profile.id)
         try save(next)
@@ -276,10 +279,34 @@ final class AIChatStore {
         } catch { alert = error.localizedDescription }
     }
 
+    private func updateMembers(in room: inout AIRoom, to ids: [UUID]) {
+        let previous = room.members
+        if room.isGroup { room.wasGroup = true }
+        room.members = ids
+        let before = Set(previous), after = Set(ids)
+        guard before != after else { return }
+        // 삭제 직전의 이름도 남기고, 같은 이름의 계정은 핸들로 구분한다.
+        let participants = archive.profiles.filter { before.contains($0.id) || after.contains($0.id) }
+        func notice(_ id: UUID, _ kind: AIMessage.Membership) -> AIMessage? {
+            guard let person = participants.first(where: { $0.id == id }) else { return nil }
+            let duplicate = participants.contains { $0.id != id && $0.name == person.name }
+            let name = duplicate ? "\(person.name) (\(person.mention))" : person.name
+            return .notice(kind, name: name)
+        }
+        for id in previous where !after.contains(id) {
+            if let message = notice(id, .left) { room.messages.append(message) }
+        }
+        for id in ids where !before.contains(id) {
+            if let message = notice(id, .invited) { room.messages.append(message) }
+        }
+        room.updated = room.messages.last?.date ?? room.updated
+    }
+
     func storeRoom(_ value: AIRoom) throws {
         var next = archive
         let previous = room(value.id)
-        guard !members(value).isEmpty, value.members.allSatisfy({ profile($0) != nil || previous?.members.contains($0) == true }) else {
+        guard !members(value).isEmpty, Set(value.members).count == value.members.count,
+              value.members.allSatisfy({ profile($0) != nil || previous?.members.contains($0) == true }) else {
             throw ValidationError("초대할 AI를 골라 주세요.")
         }
         var value = value
@@ -288,21 +315,25 @@ final class AIChatStore {
         if let i = next.rooms.firstIndex(where: { $0.id == value.id }) {
             // 새 참여자에게 이전 성인 장면과 사진을 전송하지 않는다. 기기에는 그대로 보존한다.
             let old = next.rooms[i]
-            if mode == .roleplay, old.romance != nil, playMode(old) == .romance, !old.messages.isEmpty {
+            if mode == .roleplay, old.romance != nil, playMode(old) == .romance, old.lastContent != nil {
                 next.memory?.retire(value.id)
                 next.rooms[i].messages.append(
                     AIMessage(name: "장면 전환", text: "새 멤버와 함께 대화를 시작합니다.", chapter: .transition)
                 )
             }
             // 설정을 여는 동안 도착한 메시지도 보존한다.
-            if old.members.count > 1 { next.rooms[i].wasGroup = true }
-            next.rooms[i].members = value.members
+            updateMembers(in: &next.rooms[i], to: value.members)
             next.rooms[i].title = value.title
             next.rooms[i].limit = value.limit
             next.rooms[i].search = value.search
             next.rooms[i].memoryEnabled = value.memoryEnabled
             next.rooms[i].romance = value.romance
         } else {
+            if value.isGroup && value.messages.isEmpty {
+                let invited = value.members
+                value.members = []
+                updateMembers(in: &value, to: invited)
+            }
             next.rooms.insert(value, at: 0)
         }
         let changed = previous?.members != value.members || previous?.romance != value.romance ||
@@ -343,6 +374,7 @@ final class AIChatStore {
         if message.author != nil {
             // Gemini가 해당 맥락을 받고 실제로 답한 뒤에만 읽음으로 바꾼다.
             for j in updated.messages.indices.reversed() {
+                if updated.messages[j].membership != nil { continue }
                 if !updated.messages[j].mine || updated.messages[j].read { break }
                 updated.messages[j].read = true
             }
@@ -378,7 +410,7 @@ final class AIChatStore {
     }
 
     func canResume(_ room: AIRoom) -> Bool {
-        guard let last = room.messages.last else { return true }
+        guard let last = room.lastContent else { return true }
         if last.chapter?.isCut == true { return true }
         if last.mine { return !last.read }
         return members(room).count > 1
@@ -399,7 +431,7 @@ final class AIChatStore {
     func makeTurn(_ room: AIRoom) -> AITurn {
         let model = defaults.string(forKey: "ai.model") ?? "gemini-3.8-flash"
         var turn = AITurn(room: room, members: members(room), user: username, model: model,
-                          directory: directory, continuing: room.messages.last?.mine == false, playMode: playMode(room))
+                          directory: directory, continuing: room.lastContent?.mine == false, playMode: playMode(room))
         turn.memory = memory.context(for: turn, room: room, rooms: archive.rooms)
         return turn
     }

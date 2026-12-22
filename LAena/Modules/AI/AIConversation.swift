@@ -45,7 +45,7 @@ struct AIConversation: View {
                 Divider()
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        if room.messages.isEmpty { introduction } else { history }
+                        if room.lastContent == nil { introduction } else { history }
                         composer
                     }.frame(maxWidth: .infinity)
                     if geometry.size.width >= 820 && showMembers {
@@ -145,6 +145,15 @@ struct AIConversation: View {
                                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
+                        .contextMenu {
+                            if people.count > 1 {
+                                Button("이 방에서 내보내기", systemImage: "person.badge.minus", role: .destructive) {
+                                    guard var draft = store.room(room.id) else { return }
+                                    draft.members.removeAll { $0 == p.id }
+                                    do { try store.storeRoom(draft) } catch { store.alert = error.localizedDescription }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -196,6 +205,11 @@ struct AIConversation: View {
                         Text(romance.scene).font(.subheadline).foregroundStyle(.secondary)
                             .multilineTextAlignment(.center).frame(maxWidth: 400)
                     }
+                    if !room.messages.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(room.messages) { membershipNotice($0) }
+                        }
+                    }
                     if caption.hasDirectAPIKey && store.typing[room.id] == nil && store.failures[room.id] == nil {
                         Button {
                             if caption.hasDirectAPIKey { store.resume(room.id) } else { settings() }
@@ -229,10 +243,25 @@ struct AIConversation: View {
         guard index > 0 else { return false }
         let now = room.messages[index]
         let previous = room.messages[index - 1]
-        return previous.chapter == nil && now.chapter == nil &&
+        return previous.membership == nil && now.membership == nil &&
+            previous.chapter == nil && now.chapter == nil &&
             previous.author == now.author && previous.name == now.name &&
             now.date.timeIntervalSince(previous.date) < 300 &&
             Calendar.current.isDate(previous.date, inSameDayAs: now.date)
+    }
+
+    private func membershipNotice(_ message: AIMessage) -> some View {
+        let invited = message.membership == .invited
+        return HStack(spacing: 7) {
+            Image(systemName: invited ? "person.badge.plus" : "rectangle.portrait.and.arrow.right")
+                .foregroundStyle(invited ? AIChatStyle.author : Color.secondary)
+                .accessibilityHidden(true)
+            Text(verbatim: message.text).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(AIChatStyle.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 14))
+        .frame(maxWidth: .infinity).padding(.top, 12)
     }
 
     private var beginning: some View {
@@ -263,7 +292,9 @@ struct AIConversation: View {
                 }
                 .frame(maxWidth: 460).multilineTextAlignment(.center).padding(.vertical, 12)
             }
-            if message.chapter?.isCut == true {
+            if message.membership != nil {
+                membershipNotice(message)
+            } else if message.chapter?.isCut == true {
                 AIChapterBreak(message: message)
             } else {
                 AIMessageRow(message: message, profile: message.author.flatMap(store.profile),
@@ -337,10 +368,10 @@ struct AIConversation: View {
                     Spacer()
                     Button("중지", systemImage: "stop.circle") { store.stop(room.id) }.font(.footnote)
                 }
-            } else if let last = room.messages.last, last.mine && !last.read {
+            } else if let last = room.lastContent, last.mine && !last.read {
                 Button("다시 답장 받기", systemImage: "arrow.clockwise") { store.resume(room.id) }.font(.footnote)
-            } else if !room.messages.isEmpty && store.canResume(room) && !focused && !ready {
-                Button(room.messages.last?.chapter?.isCut == true ? "새 장면 시작" : "다른 멤버에게 넘기기",
+            } else if let last = room.lastContent, store.canResume(room) && !focused && !ready {
+                Button(last.chapter?.isCut == true ? "새 장면 시작" : "다른 멤버에게 넘기기",
                        systemImage: "arrow.turn.up.right") {
                     if caption.hasDirectAPIKey { store.resume(room.id) } else { settings() }
                 }.font(.footnote.weight(.medium))

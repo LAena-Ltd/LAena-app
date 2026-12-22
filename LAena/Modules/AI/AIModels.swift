@@ -61,9 +61,11 @@ struct AIReferences: Codable, Sendable {
 }
 
 struct AIMessage: Identifiable, Codable, Sendable {
+    enum Membership: String, Codable, Sendable { case invited, left }
+
     var id = UUID()
     var date = Date()
-    var author: UUID?       // nil이면 내가 보낸 메시지
+    var author: UUID?
     var name: String
     var text: String
     var photo: UUID?
@@ -71,8 +73,14 @@ struct AIMessage: Identifiable, Codable, Sendable {
     var memoryOwners: Set<UUID>?
     var references: AIReferences?
     var chapter: AIChapter?
-    var mine: Bool { author == nil && chapter == nil }
+    var membership: Membership?
+    var mine: Bool { author == nil && chapter == nil && membership == nil }
     var preview: String { photo == nil ? text : (text.isEmpty ? "사진" : "사진 · \(text)") }
+
+    static func notice(_ kind: Membership, name: String) -> Self {
+        let text = kind == .invited ? "\(name)님이 초대되었습니다." : "\(name)님이 나갔습니다."
+        return Self(name: name, text: text, membership: kind)
+    }
 }
 
 struct AIRoom: Identifiable, Codable, Sendable {
@@ -90,6 +98,12 @@ struct AIRoom: Identifiable, Codable, Sendable {
     // 멘션·일시 중지에 따라 발화 가능 인원이 달라져도 방의 대화 방식은 그대로다.
     var isGroup: Bool { members.count > 1 }
     var usesActions: Bool { !isGroup && romance?.style == .scene }
+    var lastContent: AIMessage? { messages.last { $0.membership == nil } }
+
+    // 입퇴장 안내는 화면에만 남긴다. 대화 기록의 길이 제한이나 화자 선택에 영향을 주지 않는다.
+    func recentContent(_ count: Int, from start: Int = 0) -> [AIMessage] {
+        Array(messages[start...].reversed().lazy.filter { $0.membership == nil }.prefix(count).reversed())
+    }
 }
 
 struct AIArchive: Codable {
@@ -164,14 +178,14 @@ struct AITurn: Sendable {
         usesActions = room.usesActions
         // 전환 이전 기록은 기기에만 남긴다. 거부된 장면의 글과 사진도 다음 요청에 싣지 않는다.
         if let cut = room.messages.lastIndex(where: { $0.chapter?.isCut == true }) {
-            messages = Array(room.messages[cut...].suffix(32))
+            messages = room.recentContent(32, from: cut)
             afterCut = true
         } else {
-            messages = Array(room.messages.suffix(32))
+            messages = room.recentContent(32)
             afterCut = false
         }
         search = room.search
-        let tokens = Set((room.messages.last?.text ?? "").lowercased().split {
+        let tokens = Set((messages.last?.text ?? "").lowercased().split {
             !$0.isLetter && !$0.isNumber && $0 != "@" && $0 != "_"
         }.map(String.init))
         let addressed = continuing ? [] : members.filter { tokens.contains($0.mention.lowercased()) }

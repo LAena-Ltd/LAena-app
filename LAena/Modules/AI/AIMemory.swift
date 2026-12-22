@@ -154,7 +154,7 @@ struct AIMemoryBook: Codable, Sendable {
         var book = Self()
         let known = Set(archive.profiles.map(\.id))
         for room in archive.rooms.sorted(by: { $0.updated < $1.updated }) where room.memoryEnabled != false {
-            let messages = room.messages.suffix(600)
+            let messages = room.recentContent(600)
             var pending: [AIMessage] = []
             var replied = Set<UUID>()
             let first = messages.lastIndex { $0.chapter?.isCut == true } ?? messages.startIndex

@@ -305,7 +305,7 @@ struct AIRoomEditor: View {
                     }.tint(.pink)
                 } footer: {
                     if mode == .roleplay, let old = store.room(value.id), old.romance != nil,
-                       store.playMode(old) == .romance, !old.messages.isEmpty {
+                       store.playMode(old) == .romance, old.lastContent != nil {
                         Text("새 멤버와 새 장면에서 시작합니다. 이전 장면의 대화와 사진은 기기에 남아요.")
                     } else {
                         Text("관계와 배경을 설정할 수 있어요. 켜면 Google 검색이 꺼지고 원할 때 다시 켤 수 있어요.")
