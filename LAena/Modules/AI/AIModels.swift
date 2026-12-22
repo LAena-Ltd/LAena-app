@@ -1,0 +1,129 @@
+import Foundation
+
+struct AIProfile: Identifiable, Codable, Sendable {
+    var id = UUID()
+    var name = ""
+    var handle = ""
+    var bio = ""
+    var persona = ""
+    var knowledge = ""
+    var avatar: UUID?
+    var color = 0
+    var symbol = "face.smiling.fill"
+
+    var mention: String { "@" + handle }
+
+    static func examples() -> [Self] {
+        [
+            Self(name: "하루", handle: "haru", bio: "사진이랑 산책을 좋아해",
+                 persona: "친한 친구처럼 반말로 다정하게 대화해. 사진에서 눈에 띄는 작은 디테일과 색을 좋아해. 이모지는 가끔만 써.", symbol: "sun.max.fill"),
+            Self(name: "루카", handle: "luka", bio: "음악과 게임 얘기라면 밤새도록",
+                 persona: "음악과 게임을 즐겨. 재치 있는 한마디를 좋아하고 다른 친구 말에 장난스럽게 받아쳐. 짧게 반말로 말해.", color: 1, symbol: "headphones"),
+            Self(name: "소이", handle: "soi", bio: "궁금한 건 끝까지 찾아보는 편",
+                 persona: "새로운 지식을 좋아하고 정확하게 이야기해. 근거가 부족하면 솔직하게 말하고, 친구에게 말하듯 쉽게 풀어 줘.", color: 2, symbol: "leaf.fill")
+        ]
+    }
+}
+
+struct AISource: Codable, Hashable, Sendable {
+    let title: String
+    let url: URL
+}
+
+struct AIReferences: Codable, Sendable {
+    var sources: [AISource] = []
+    var suggestions: String?
+}
+
+struct AIMessage: Identifiable, Codable, Sendable {
+    var id = UUID()
+    var date = Date()
+    var author: UUID?       // nil이면 내가 보낸 메시지
+    var name: String
+    var text: String
+    var photo: UUID?
+    var read = false
+    var references: AIReferences?
+    var mine: Bool { author == nil }
+    var preview: String { photo == nil ? text : (text.isEmpty ? "사진" : "사진 · \(text)") }
+}
+
+struct AIRoom: Identifiable, Codable, Sendable {
+    var id = UUID()
+    var title = ""
+    var members: [UUID]
+    var search = true
+    var limit = 3
+    var messages: [AIMessage] = []
+    var updated = Date()
+}
+
+struct AIArchive: Codable {
+    var profiles: [AIProfile]
+    var rooms: [AIRoom]
+
+    static func firstLaunch() -> Self {
+        let people = AIProfile.examples()
+        return Self(profiles: people, rooms: [AIRoom(title: "우리들의 수다방", members: people.map(\.id))])
+    }
+}
+
+/// 한 번의 전송을 한 요청으로 묶는다. 모델이 고를 수 있는 발화자는 현재 방의 참여자로 제한한다.
+struct AITurn: Sendable {
+    let members: [AIProfile]
+    let speakers: [AIProfile]
+    let messages: [AIMessage]
+    let limit: Int
+    let search: Bool
+    let continuing: Bool
+    let user: String
+    let model: String
+    let directory: URL
+
+    init(room: AIRoom, members: [AIProfile], user: String, model: String, directory: URL, continuing: Bool) {
+        self.members = members
+        self.user = user
+        self.model = model
+        self.directory = directory
+        self.continuing = continuing
+        messages = Array(room.messages.suffix(32))
+        search = room.search
+        let tokens = Set((room.messages.last?.text ?? "").lowercased().split {
+            !$0.isLetter && !$0.isNumber && $0 != "@" && $0 != "_"
+        }.map(String.init))
+        let addressed = continuing ? [] : members.filter { tokens.contains($0.mention.lowercased()) }
+        speakers = addressed.isEmpty ? members : addressed
+        limit = min(max(1, room.limit), 3, speakers.count)
+    }
+
+    static func file(_ id: UUID, at directory: URL) -> URL {
+        directory.appending(path: id.uuidString + ".jpg")
+    }
+}
+
+struct AIReply: Sendable {
+    let profile: AIProfile
+    let text: String
+}
+
+struct AIResponse: Sendable {
+    var replies: [AIReply]
+    var references: AIReferences?
+}
+
+enum AIChatFailure: LocalizedError {
+    case key, quota, model, rejected, empty, photo, server(Int), storage
+
+    var errorDescription: String? {
+        switch self {
+        case .key: "AI 설정에서 Google API 키와 사용 권한을 확인해 주세요."
+        case .quota: "Gemini 사용 한도에 도달했어요. 잠시 뒤 다시 시도하거나 모델을 바꿔 주세요."
+        case .model: "사용할 수 없는 모델이에요. AI 설정에서 모델을 바꿔 주세요."
+        case .rejected: "Gemini가 이번 요청에 답할 수 없어요."
+        case .empty: "올바른 답장을 받지 못했어요. 다시 시도해 주세요."
+        case .photo: "사진을 읽을 수 없어요. 다른 이미지를 골라 주세요."
+        case .server(let status): "Gemini 요청에 실패했어요 (HTTP \(status)). 모델과 검색 설정을 확인해 주세요."
+        case .storage: "저장한 대화를 열 수 없어 원본을 보존하고 있어요."
+        }
+    }
+}

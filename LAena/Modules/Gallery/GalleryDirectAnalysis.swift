@@ -182,13 +182,17 @@ enum GalleryDirectAnalysis {
     }
 
     /// 미리보기에서 방향을 보정한 JPEG를 만들어 크기를 제한하고 원본 메타데이터를 제외합니다.
-    static func jpeg(at url: URL) throws -> Data {
+    static func jpeg(at url: URL, maxPixel: Int = 1600) throws -> Data {
+        try jpeg(source: CGImageSourceCreateWithURL(url as CFURL, nil), maxPixel: maxPixel)
+    }
+
+    static func jpeg(source: CGImageSource?, maxPixel: Int) throws -> Data {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1600,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
         ]
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        guard let source,
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
               let data = CFDataCreateMutable(nil, 0),
               let output = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)

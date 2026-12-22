@@ -48,6 +48,11 @@ struct LAenaSettingsView: View {
                     } label: {
                         moduleRow(.tiger)
                     }
+                    NavigationLink {
+                        AISettings()
+                    } label: {
+                        moduleRow(.ai)
+                    }
                 }
 
                 Section {

@@ -36,6 +36,10 @@ struct LAenaRootView: View {
                     .galleryLockCover()
             }
 
+            Tab(LAenaModule.ai.name, systemImage: LAenaModule.ai.symbol, value: LAenaTab.ai) {
+                AIChatRoot()
+            }
+
             Tab(LAenaModule.python.name, systemImage: LAenaModule.python.symbol, value: LAenaTab.python) {
                 PythonRootView()
             }

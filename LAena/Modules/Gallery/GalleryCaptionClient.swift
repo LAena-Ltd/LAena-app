@@ -7,6 +7,8 @@ import Observation
 @MainActor
 @Observable
 final class GalleryCaptionClient {
+    nonisolated static let geminiKeyAccount = "gallery.directAnalysis.gemini"
+
     enum HostState: Equatable {
         case searching
         case found(name: String, url: URL)
@@ -83,7 +85,7 @@ final class GalleryCaptionClient {
         static let address = "gallery.captionAddress"
         static let persona = "gallery.persona"
         static let kind = "gallery.commentKind"
-        static let directAPIKey = "gallery.directAnalysis.gemini"
+        static let directAPIKey = GalleryCaptionClient.geminiKeyAccount
         static let directModel = "gallery.directAnalysis.model"
         /// 예전(1.4.10~1.4.11): 기본 셋 중 하나 또는 custom + 직접 입력 한 개
         static let directPersona = "gallery.directAnalysis.persona"

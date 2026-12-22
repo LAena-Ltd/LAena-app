@@ -7,6 +7,7 @@ enum LAenaTab: String, Hashable, CaseIterable {
     case tiger
     case discordAlt
     case gallery
+    case ai
     case python
     case settings
 }
@@ -91,5 +92,20 @@ struct LAenaModule: Identifiable, Hashable {
         color: Color(red: 0.216, green: 0.463, blue: 0.671),   // #3776AB (Python 파랑)
         needsDevice: false)
 
-    static let all: [LAenaModule] = [.padDesk, .tiger, .discordAlt, .gallery, .python]
+    static let ai = LAenaModule(
+        tab: .ai,
+        name: "AI",
+        title: "AI 채팅",
+        shortTitle: "AI 채팅",
+        summary: "직접 만든 AI 친구들에게 사진을 보내고 일대일로 이야기하거나 단체방에서 수다를 떱니다.",
+        symbol: "bubble.left.and.text.bubble.right.fill",
+        iconAsset: nil,
+        color: Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.12, green: 0.74, blue: 0.65, alpha: 1)
+                : UIColor(red: 0.01, green: 0.46, blue: 0.41, alpha: 1)
+        }),
+        needsDevice: false)
+
+    static let all: [LAenaModule] = [.padDesk, .tiger, .discordAlt, .gallery, .ai, .python]
 }

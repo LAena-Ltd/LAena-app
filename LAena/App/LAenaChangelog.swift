@@ -21,6 +21,11 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.6.0", date: "2026년 12월 19일", changes: [
+            .init(kind: .new, module: .ai, text: "AI 탭에서 이름, 계정, 사진과 페르소나를 정해 AI 친구를 만드세요. 일대일로 이야기하거나 여러 명을 한 방에 초대할 수 있어요. 메시지를 길게 눌러 AI의 기억에 추가하세요."),
+            .init(kind: .new, module: .ai, text: "사진 앱, 파일, Tiger에서 고른 사진을 보내고 Google 검색 출처도 확인하세요. Gallery와 Python에 저장한 Gemini 키를 함께 씁니다."),
+            .init(kind: .new, module: .ai, text: "단체방에서는 대화에 어울리는 친구가 최대 3명까지 답해요. @계정으로 콕 집어 부르거나 ‘대화 이어가기’로 한 차례 더 수다를 들을 수 있어요."),
+        ]),
         LAenaRelease(version: "1.5.2", date: "2026년 12월 12일", changes: [
             .init(kind: .new, module: .python, text: "AI 도우미: 위쪽 ✦를 누르면 편집기 옆에 AI 대화가 열립니다. 만들고 싶은 걸 말하면 AI가 프로젝트 파일을 읽고, 새 파일을 만들고, 코드를 고쳐 줘요."),
             .init(kind: .new, module: .python, text: "Gemini와 Claude 중에 고르고 내 API 키를 씁니다. Gemini 키는 Gallery의 API 직접 분석과 같이 쓰고, Claude 키는 키체인에 저장돼요."),

@@ -31,6 +31,13 @@
   `번역만`을 고르면 Mac의 영어 긴 설명을 iPad의 애플 번역(Translation 프레임워크)으로 한국어로 옮깁니다 (외부 AI 안 거침).
   `API 직접 분석`은 iPad에서 그림을 Gemini로 보내 한국어 설명을 받습니다. 갤러리 설정 › API 직접 분석에서 Gemini API 키와 모델, 페르소나를 설정합니다. AI 코멘트는 Markdown과 LaTeX 수식을 렌더링합니다.
   한국 통신망에서는 danbooru.donmai.us · konachan.com · gelbooru.com 접속이 막혀 있어 yande.re가 기본입니다.
+- **AI 탭**에서 ‘AI 만들기’를 누르면 이 기기에 AI 계정을 만들고 바로 1:1 대화를 시작할 수 있습니다. 이름, @계정, 소개, 프로필 사진, 페르소나와 기억을 편집할 수 있습니다.
+  - 친구를 눌러 개인 대화를 열거나 새 채팅에서 여러 명을 고릅니다. 방 상단의 사람 추가 버튼으로 기존 방에 초대할 수 있습니다.
+  - 더하기 버튼에서 사진 보관함, 파일 또는 Tiger 공유 폴더의 사진을 선택합니다. 전송 전에 미리 보며 전송한 사진은 방 메뉴에서 모아 봅니다. 채팅 사진은 긴 변 최대 1600px, 프로필 사진은 최대 480px의 JPEG로 저장합니다.
+  - AI 설정에서 Google Gemini API 키를 등록합니다. Gallery와 Python이 쓰는 키체인 항목을 공유하며 모델 선택은 AI 탭에만 적용됩니다. 지구본 버튼으로 방마다 Google 검색을 켜거나 끕니다. 검색을 활용한 답변 아래에서 출처를 확인할 수 있습니다.
+  - 기기의 Application Support/AI에 계정, 대화, 사진을 저장합니다. Gemini에는 이 방의 최근 메시지 최대 32개와 그중 사진 최대 2장, 답변 후보의 프로필 및 기억을 전송합니다. 메시지를 길게 눌러 원하는 계정의 기억에 추가한 뒤 편집하고 저장하면 다른 방에서도 참고합니다.
+  - 한 번 보낼 때 Gemini에 한 번만 요청합니다. 대화 맥락에 맞게 최대 3명이 차례로 답하며 @계정으로 지정할 수 있습니다. AI 답장은 자동 요청을 만들지 않습니다. ‘대화 이어가기’를 누르면 한 차례 더 진행합니다. 검색과 API 사용에 비용이 들 수 있습니다.
+  - 새 입력으로 이전 요청을 취소하거나 중지할 수 있습니다. ‘읽음’은 모델 응답이 도착해 첫 답장이 저장된 상태입니다. ‘작성 중’은 응답 대기와 답장이 순서대로 표시되는 동안 나옵니다.
 - **Python 탭**: iPad 안의 Python 3.12(BeeWare Python-Apple-support)로 스크립트를 쓰고 바로 실행합니다. 출력은 콘솔에, ■로 KeyboardInterrupt.
   프로젝트는 `Documents/Python/<이름>` 폴더 하나씩(파일 앱의 LAena › Python), 설정(id·시작 파일)은 그 안 `.laena.json`.
   ▶는 시작 파일을 프로젝트 폴더를 작업 폴더·import 위치로 해서 실행합니다. 폴더·zip·.py를 새 프로젝트로 가져올 수 있습니다.
@@ -82,6 +89,13 @@
 Tools/build-check.sh
 ```
 
+Gemini 요청 구성, 발화자 제한, 취소, 재시도 및 저장을 Mac에서 오프라인으로 검사하려면 다음 명령을 실행합니다.
+
+```bash
+xcrun swiftc -parse-as-library LAena/Modules/AI/{AIModels,AIGemini,AIChatStore}.swift Tests/AIChatTests.swift -o /tmp/laena-ai-tests
+/tmp/laena-ai-tests
+```
+
 ## 디자인
 
 - LAena 자체(홈·설정·로고)는 흑백 + 시스템 강조색. 그라데이션·네온 효과는 쓰지 않습니다.
@@ -108,6 +122,7 @@ LAena/                 iPad·iPhone 앱
   Design/              색·카드·아이콘 등 공통 디자인
   Modules/PadDesk/     원격 화면 클라이언트
   Modules/Tiger/       사진 브라우저
+  Modules/AI/          AI 계정, 개인·단체 채팅, Gemini와 Google 검색, 사진 첨부
   Modules/Gallery/     일러스트 갤러리: booru API(BooruClient), 취향·추천(GalleryTaste·GalleryStore), Mac 코멘트
 LAenaHost/             Mac 앱
   App/                 진입점, 창(개요), 메뉴 막대 패널

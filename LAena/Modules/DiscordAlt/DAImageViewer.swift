@@ -98,7 +98,7 @@ struct DAImageViewer: View {
 }
 
 /// UIScrollView로 확대·이동 (GIF도 움직임)
-private struct DAZoomableImage: UIViewRepresentable {
+struct DAZoomableImage: UIViewRepresentable {
     let image: UIImage
 
     func makeCoordinator() -> Coordinator { Coordinator() }

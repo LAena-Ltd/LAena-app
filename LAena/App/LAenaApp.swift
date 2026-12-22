@@ -17,6 +17,8 @@ struct LAenaApp: App {
     // Discord Alt
     @State private var discordAlt = DiscordAltClient()
 
+    @State private var chats = AIChatStore(readKey: { KeychainStore.load(account: GalleryCaptionClient.geminiKeyAccount) })
+
     // Gallery
     @State private var galleryTaste: GalleryTaste
     @State private var galleryStore: GalleryStore
@@ -48,6 +50,7 @@ struct LAenaApp: App {
                 .environment(tigerSavedStore)
                 .environment(tigerSaver)
                 .environment(discordAlt)
+                .environment(chats)
                 .environment(galleryTaste)
                 .environment(galleryStore)
                 .environment(galleryCaption)

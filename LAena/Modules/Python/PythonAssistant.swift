@@ -118,7 +118,7 @@ final class PythonAssistant {
     nonisolated(unsafe) static var geminiBaseURL = URL(string: "https://generativelanguage.googleapis.com")!
 
     /// Gallery의 'API 직접 분석'과 같은 키를 씀
-    static let geminiKeyAccount = "gallery.directAnalysis.gemini"
+    static let geminiKeyAccount = GalleryCaptionClient.geminiKeyAccount
     private static let claudeKeyAccount = "python.ai.anthropic"
 
     private enum Keys {
