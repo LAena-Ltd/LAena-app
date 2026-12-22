@@ -239,30 +239,57 @@ struct AIChatTests {
         }
         for character in library {
             let p = try store.addCharacter(character)
-            precondition(!p.persona.isEmpty && p.voice != nil && p.supportsRomance == character.adult)
+            precondition(!p.persona.isEmpty && p.voice != nil && p.isAdult == character.adult && p.portraitID == character.id)
         }
         let mem = library.first { $0.id == "memcho" }!
         var edited = try store.addCharacter(mem)
         precondition(edited.handle == "memcho_2")
         edited.name = "내가 고친 이름"
-        try store.storeProfile(edited, photo: nil)
+        let customPhoto = Data([1, 2, 3])
+        try store.storeProfile(edited, photo: customPhoto)
         let again = try store.addCharacter(mem)
         precondition(again.id == edited.id && again.name == edited.name)
+        precondition(again.portraitID == nil && again.avatar != nil && own.portraitID == nil)
+        let storedPhoto = try Data(contentsOf: AITurn.file(again.avatar!, at: base))
+        precondition(storedPhoto == customPhoto)
+        var reset = again
+        reset.avatar = nil
+        reset.useSymbol = true
+        precondition(reset.portraitID == nil)
+        reset.useSymbol = nil
+        precondition(reset.portraitID == "memcho")
         let originalCount = store.archive.profiles.count
         for id in ["tanya", "kana"] {
             let p = try store.addCharacter(library.first { $0.id == id }!)
             _ = try store.freeChat(with: p.id, romance: false)
-            do { _ = try store.freeChat(with: p.id, romance: true); fatalError() }
-            catch is AIChatStore.ValidationError {}
-            let mixed = AIRoom(members: [p.id, again.id], romance: AIRomance())
-            do { try store.storeRoom(mixed); fatalError() }
-            catch is AIChatStore.ValidationError {}
+            let sceneID = try store.freeChat(with: p.id, romance: true)
+            precondition(store.room(sceneID)?.romance != nil && p.playMode == .roleplay)
+            let mention = AIMessage(name: "나", text: again.mention)
+            let mixed = AIRoom(members: [p.id, again.id], messages: [mention],
+                               romance: AIRomance(level: .adult, style: .scene, relationship: "탐정단 동료"))
+            try store.storeRoom(mixed)
+            precondition(store.room(mixed.id)?.romance?.level == .glance)
+            // 저장하기 전의 값을 사용하더라도 참여자 전체를 기준으로 지침을 만든다.
             let turn = AITurn(room: mixed, members: [p, again], user: "me", model: "gemini-3.8-flash", directory: base, continuing: false)
-            precondition(turn.romance == nil)
+            precondition(turn.speakers.map(\.id) == [again.id] && turn.playMode == .roleplay)
+            let request = try AIGemini.makeRequest(turn, key: "test")
+            let body = String(decoding: request.httpBody!, as: UTF8.self)
+            precondition(body.contains("탐정단 동료") && body.contains("별표 사이") && body.contains("비성적인"))
+            precondition(!body.contains("친밀도 상한") && !body.contains(AIRomanceLevel.adult.detail))
+            var change = AIRoom(members: [again.id], messages: [AIMessage(name: "나", text: "이전 장면", photo: UUID())],
+                                romance: AIRomance(level: .adult))
+            try store.storeRoom(change)
+            change.members.append(p.id)
+            try store.storeRoom(change)
+            let cut = store.room(change.id)!
+            precondition(cut.messages.count == 2 && cut.messages.last?.chapter == .transition)
+            let next = AITurn(room: cut, members: store.members(cut), user: "me", model: "gemini-3.8-flash", directory: base, continuing: true)
+            precondition(next.afterCut && next.messages.count == 1 && next.messages.first?.photo == nil)
         }
         let restored = AIChatStore(directory: base, readKey: { nil })
         precondition(restored.archive.profiles.count == originalCount && restored.profile(own.id)?.nickname == "팀장님")
         precondition(restored.profile(again.id)?.name == edited.name)
-        print("PASS 자유 대화와 시나리오 분리 / 첫마디 한 번 / 17개 프로필 검색·수정·저장 / 일반 대화 전용 방")
+        precondition(restored.profile(again.id)?.avatar == again.avatar)
+        print("PASS 자유 대화와 시나리오 분리 / 첫마디 한 번 / 17개 프로필 검색·수정·저장 / 기본 프사와 직접 지정한 사진 / 자유 역할극·초대·장면 분리")
     }
 }

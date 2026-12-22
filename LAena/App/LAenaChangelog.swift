@@ -21,6 +21,10 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.6.3", date: "2026년 12월 19일", changes: [
+            .init(kind: .new, module: .ai, text: "애니 캐릭터 17명에게 기본 프사가 생겼어요. 직접 지정한 사진은 유지되고, 프로필 편집에서 기본 프사로 복원할 수 있어요."),
+            .init(kind: .improved, module: .ai, text: "모든 캐릭터를 1:1과 단체 역할극에 초대하고, 방마다 관계와 첫 장면을 직접 정할 수 있어요."),
+        ]),
         LAenaRelease(version: "1.6.2", date: "2026년 12월 19일", changes: [
             .init(kind: .improved, module: .ai, text: "‘로맨스 시작’에서 내 AI를 바로 고르세요. 미리 정한 장면이나 관계 없이 대화하고, 원할 때만 AI에게 첫마디를 부탁할 수 있어요."),
             .init(kind: .new, module: .ai, text: "‘애니 캐릭터’에서 5개 작품의 프로필 17개를 검색해 내 AI로 추가하세요. 일반 대화와 단체방에서도 초대할 수 있어요."),

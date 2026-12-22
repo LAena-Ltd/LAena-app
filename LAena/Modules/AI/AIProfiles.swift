@@ -20,6 +20,8 @@ struct AIAvatar: View {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else if let id = profile.avatar {
                     AILocalImage(id: id, size: 260).scaledToFill()
+                } else if let id = profile.portraitID, let portrait = AICharacterPortrait(id: id, size: size) {
+                    portrait
                 } else {
                     Image(systemName: profile.symbol)
                         .font(.system(size: size * 0.45, weight: .medium)).foregroundStyle(profile.tint)
@@ -93,7 +95,13 @@ struct AIProfileEditor: View {
                             AIPhotoMenu(data: $photo, avatar: true) {
                                 Label("사진 선택", systemImage: "camera.fill")
                             }
-                            if photo != nil || value.avatar != nil {
+                            if value.characterID != nil && (photo != nil || value.portraitID == nil) {
+                                Button("기본 프사로 복원") {
+                                    photo = nil
+                                    value.avatar = nil
+                                    value.useSymbol = nil
+                                }
+                            } else if photo != nil || value.avatar != nil {
                                 Button("사진 지우기", role: .destructive) { photo = nil; value.avatar = nil }
                             }
                         }.buttonStyle(.borderless)
@@ -101,13 +109,14 @@ struct AIProfileEditor: View {
                             HStack(spacing: 6) {
                                 ForEach(AIProfile.symbols.indices, id: \.self) { i in
                                     Button {
+                                        value.useSymbol = true
                                         value.color = i
                                         value.symbol = AIProfile.symbols[i]
                                     } label: {
                                         Image(systemName: AIProfile.symbols[i])
                                             .frame(maxWidth: .infinity, minHeight: 32)
                                             .foregroundStyle(AIProfile.colors[i])
-                                            .background(AIProfile.colors[i].opacity(value.color == i ? 0.2 : 0), in: Circle())
+                                            .background(AIProfile.colors[i].opacity(value.portraitID == nil && value.color == i ? 0.2 : 0), in: Circle())
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -167,10 +176,9 @@ struct AIProfileEditor: View {
                         if startChat != nil {
                             Button("저장하고 자유 대화", systemImage: "bubble.left") { save(open: true) }
                                 .disabled(warning != nil)
-                            if value.supportsRomance {
-                                Button("저장하고 자유 로맨스", systemImage: "heart") { save(open: true, romance: true) }
-                                    .disabled(warning != nil)
-                            }
+                            Button("저장하고 \(value.playMode.title)", systemImage: value.playMode.symbol) {
+                                save(open: true, romance: true)
+                            }.disabled(warning != nil)
                         }
                         Button("AI 계정 삭제", role: .destructive) { confirm = true }
                     }
@@ -227,7 +235,7 @@ struct AIRoomEditor: View {
     @State private var previousRomance: AIRomance?
     @State private var previousSearch: Bool?
 
-    private var generalOnly: Bool { store.members(value).contains { !$0.supportsRomance } }
+    private var mode: AIPlayMode { AIPlayMode(store.members(value)) }
 
     private var romanceEnabled: Binding<Bool> {
         Binding(get: { value.romance != nil }, set: { enabled in
@@ -262,7 +270,7 @@ struct AIRoomEditor: View {
                                 AIAvatar(profile: person)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(person.name).font(.headline).foregroundStyle(.primary)
-                                    Text(person.mention + (person.supportsRomance ? "" : " · 일반 대화"))
+                                    Text(person.mention)
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -270,7 +278,6 @@ struct AIRoomEditor: View {
                                     .font(.title2).foregroundStyle(included ? Color.teal : Color.secondary)
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
-                        .disabled(value.romance != nil && !person.supportsRomance && !included)
                     }
                 } header: { Text("참여할 AI \(value.members.count)명") }
                 footer: {
@@ -278,14 +285,18 @@ struct AIRoomEditor: View {
                 }
                 Section {
                     Toggle(isOn: romanceEnabled) {
-                        Label("성인 로맨스", systemImage: "heart.fill")
-                    }.tint(.pink).disabled(generalOnly && value.romance == nil)
+                        Label(mode.title, systemImage: mode.symbol + ".fill")
+                    }.tint(.pink)
                 } footer: {
-                    Text(generalOnly ? "일반 대화 전용 캐릭터가 참여 중이에요."
-                         : "모두 성인인 역할극입니다. 켜면 이 방의 Google 검색이 꺼져요. 원할 때 다시 켤 수 있어요.")
+                    if mode == .roleplay, let old = store.room(value.id), old.romance != nil,
+                       AIPlayMode(store.members(old)) == .romance, !old.messages.isEmpty {
+                        Text("새 멤버와 새 장면에서 시작합니다. 이전 장면의 대화와 사진은 기기에 남아요.")
+                    } else {
+                        Text("관계와 문체를 설정할 수 있어요. 켜면 Google 검색이 꺼지고 원할 때 다시 켤 수 있어요.")
+                    }
                 }
                 if let romance = Binding($value.romance) {
-                    AIRomanceForm(value: romance)
+                    AIRomanceForm(value: romance, mode: mode)
                 }
                 Section {
                     Toggle("Google 검색", isOn: $value.search)
@@ -311,7 +322,7 @@ struct AIRoomEditor: View {
             .sheet(isPresented: $characters) {
                 AICharacterLibrary(invite: { id in
                     if !value.members.contains(id) { value.members.append(id) }
-                }, romanceOnly: value.romance != nil)
+                })
             }
             .sheet(isPresented: $create) {
                 AIProfileEditor(value: AIProfile(), saved: { value.members.append($0) })

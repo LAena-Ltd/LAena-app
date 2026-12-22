@@ -120,8 +120,7 @@ final class AIChatStore {
     }
 
     func freeChat(with id: UUID, romance: Bool, fresh: Bool = false) throws -> UUID {
-        guard let person = profile(id) else { throw ValidationError("프로필을 찾을 수 없어요.") }
-        if romance && !person.supportsRomance { throw ValidationError("이 캐릭터는 일반 대화 전용이에요.") }
+        guard profile(id) != nil else { throw ValidationError("프로필을 찾을 수 없어요.") }
         if !fresh, let room = archive.rooms.first(where: {
             $0.members == [id] && ($0.romance != nil) == romance && $0.romance?.storyID == nil &&
             $0.messages.first?.chapter != .opening
@@ -163,10 +162,17 @@ final class AIChatStore {
         guard !value.members.isEmpty, value.members.allSatisfy({ profile($0) != nil }) else {
             throw ValidationError("초대할 AI를 골라 주세요.")
         }
-        if value.romance != nil && !members(value).allSatisfy(\.supportsRomance) {
-            throw ValidationError("일반 대화 전용 캐릭터가 있어요. 로맨스를 끄거나 참여자를 변경해 주세요.")
-        }
+        var value = value
+        let mode = AIPlayMode(members(value))
+        if mode == .roleplay { value.romance?.level = .glance }
         if let i = next.rooms.firstIndex(where: { $0.id == value.id }) {
+            // 새 참여자에게 이전 성인 장면과 사진을 전송하지 않는다. 기기에는 그대로 보존한다.
+            let old = next.rooms[i]
+            if mode == .roleplay, old.romance != nil, AIPlayMode(members(old)) == .romance, !old.messages.isEmpty {
+                next.rooms[i].messages.append(
+                    AIMessage(name: "장면 전환", text: "새 멤버와 함께 대화를 시작합니다.", chapter: .transition)
+                )
+            }
             // 설정을 여는 동안 도착한 메시지도 보존한다.
             next.rooms[i].members = value.members
             next.rooms[i].title = value.title

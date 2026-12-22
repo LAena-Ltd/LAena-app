@@ -15,7 +15,16 @@ struct AIProfile: Identifiable, Codable, Sendable {
     var voice: String?
     var nickname: String?
 
-    var supportsRomance: Bool {
+    var useSymbol: Bool?
+
+    var portraitID: String? {
+        guard avatar == nil, useSymbol != true else { return nil }
+        return characterID
+    }
+
+    var playMode: AIPlayMode { AIPlayMode([self]) }
+
+    var isAdult: Bool {
         guard let characterID else { return true }
         return AICharacter.all.first { $0.id == characterID }?.adult == true
     }
@@ -88,6 +97,7 @@ struct AITurn: Sendable {
     let search: Bool
     let continuing: Bool
     let romance: AIRomance?
+    let playMode: AIPlayMode
     let afterCut: Bool
     let user: String
     let model: String
@@ -99,7 +109,9 @@ struct AITurn: Sendable {
         self.model = model
         self.directory = directory
         self.continuing = continuing
-        romance = members.allSatisfy(\.supportsRomance) ? room.romance : nil
+        // @호명으로 발화자가 좁혀져도 장면의 설정은 참여자 전체를 기준으로 한다.
+        playMode = AIPlayMode(members)
+        romance = room.romance
         // 전환 이전 기록은 기기에만 남긴다. 거부된 장면의 글과 사진도 다음 요청에 싣지 않는다.
         if let cut = room.messages.lastIndex(where: { $0.chapter?.isCut == true }) {
             messages = Array(room.messages[cut...].suffix(32))

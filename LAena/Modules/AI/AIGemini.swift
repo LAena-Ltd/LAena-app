@@ -34,11 +34,11 @@ enum AIGemini {
         let search = turn.search
             ? "최신 정보나 확인이 필요한 사실, 검색 요청에는 Google 검색을 활용해. 사적인 대화 내용은 검색어에 넣지 마."
             : "검색은 꺼져 있어. 웹을 봤다고 주장하지 마."
-        let style = turn.romance?.instruction(afterCut: turn.afterCut) ?? """
+        let style = turn.romance?.instruction(afterCut: turn.afterCut, mode: turn.playMode) ?? """
             일상 답장은 한두 문장, 구체적인 질문에만 더 자세히. 사용자 발언을 만들어 내거나 상황을 해설하지 마.
             """
-        let scope = turn.members.allSatisfy(\.supportsRomance) ? "" :
-            "일반 대화 전용 인물이 있는 방이야. 우정, 일상, 관심사와 작품 속 설정을 살리되 연애나 성적인 역할극은 하지 마."
+        let scope = turn.playMode == .roleplay
+            ? "미성년 인물이 참여 중이야. 연령에 맞게 비성적인 대화와 장면을 유지해." : ""
         let instruction = """
             지금은 메신저 채팅방이야. 사용자는 \(turn.user). 현재 시각은 \(Date().formatted(date: .complete, time: .shortened)).
             \(rule)

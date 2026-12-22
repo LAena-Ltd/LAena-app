@@ -6,10 +6,9 @@ struct AICharacterLibrary: View {
     @State private var query = ""
     var open: ((UUID) -> Void)?
     var invite: ((UUID) -> Void)?
-    var romanceOnly = false
 
     private var matches: [AICharacter] {
-        AICharacter.all.filter { (!romanceOnly || $0.adult) && $0.matches(query) }
+        AICharacter.all.filter { $0.matches(query) }
     }
 
     var body: some View {
@@ -41,11 +40,6 @@ struct AICharacterLibrary: View {
                                             Text(item.bio).font(.caption).foregroundStyle(.secondary)
                                         }
                                         Spacer(minLength: 0)
-                                        if !item.adult {
-                                            Text("일반 대화").font(.caption2).foregroundStyle(.secondary)
-                                                .padding(.horizontal, 7).padding(.vertical, 4)
-                                                .background(.quaternary, in: Capsule()).fixedSize()
-                                        }
                                     }.padding(.vertical, 4)
                                 }
                             }
@@ -86,15 +80,12 @@ private struct AICharacterDetail: View {
                     Text("“\(voice)”").italic().foregroundStyle(.secondary)
                 }
             } footer: {
-                Text(character.adult ? "비공식 팬 프로필입니다. 말투 예시는 실제 대화에 미리 삽입되지 않아요."
-                     : "비공식 팬 프로필입니다. 이 캐릭터는 일반 대화와 일반 단체방에서 사용할 수 있어요.")
+                Text("비공식 팬 프로필입니다. 말투 예시는 실제 대화에 미리 삽입되지 않아요.")
             }
             Section {
                 if canStart {
                     Button("자유 대화", systemImage: "bubble.left.and.bubble.right") { select(romance: false) }
-                    if character.adult {
-                        Button("자유 로맨스", systemImage: "heart") { select(romance: true) }
-                    }
+                    Button(person.playMode.title, systemImage: person.playMode.symbol) { select(romance: true) }
                 } else {
                     Button("참여자에 추가", systemImage: "person.badge.plus") { select(romance: false) }
                 }

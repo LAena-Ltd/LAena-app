@@ -60,8 +60,9 @@ struct AIConversation: View {
                         Button("채팅방 사진", systemImage: "photo.on.rectangle") { gallery = true }
                             .disabled(!room.messages.contains { $0.photo != nil })
                         Button("참여자 초대 및 방 설정", systemImage: "person.2") { editRoom(room) }
-                        if room.romance == nil && people.allSatisfy(\.supportsRomance) {
-                            Button("성인 로맨스 설정", systemImage: "heart") { editRoom(room) }
+                        if room.romance == nil {
+                            let mode = AIPlayMode(people)
+                            Button("\(mode.title) 설정", systemImage: mode.symbol) { editRoom(room) }
                         }
                         Button("AI 설정", systemImage: "gearshape") { settings() }
                     }

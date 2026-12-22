@@ -14,7 +14,7 @@ struct AIStoryBrowser: View {
                 Section {
                     Button("AI 직접 만들기", systemImage: "person.crop.circle.badge.plus") { create = true }
                     Button("여러 명 초대 · 세부 설정", systemImage: "person.2") { custom = true }
-                    ForEach(store.archive.profiles.filter(\.supportsRomance)) { person in
+                    ForEach(store.archive.profiles) { person in
                         Button {
                             beginFree(person.id)
                         } label: {
@@ -26,14 +26,14 @@ struct AIStoryBrowser: View {
                                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                                 }
                                 Spacer()
-                                Image(systemName: "heart").foregroundStyle(.pink)
+                                Image(systemName: person.playMode.symbol).foregroundStyle(.pink)
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
                 } header: {
-                    Text("내 AI와 자유 로맨스")
+                    Text("내 AI와 자유롭게 시작하기")
                 } footer: {
-                    Text("모두 성인인 대화입니다. AI를 선택하면 정해진 상황 없이 대화하거나 이전 자유 로맨스를 이어갑니다.")
+                    Text("AI를 선택하면 정해진 장면 없이 시작하거나 이전 대화를 이어갑니다.")
                 }
                 Section {
                     DisclosureGroup("시나리오로 시작하기") {
@@ -55,7 +55,7 @@ struct AIStoryBrowser: View {
                     }
                 }
             }
-            .navigationTitle("로맨스")
+            .navigationTitle("로맨스와 역할극")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } } }
             .alert("대화를 시작할 수 없어요", isPresented: .constant(!error.isEmpty)) {
@@ -134,53 +134,60 @@ private struct AIStoryPreview: View {
 struct AIRomanceForm: View {
     @Binding var value: AIRomance
     var isPreview = false
+    var mode: AIPlayMode = .romance
 
     var body: some View {
         Section {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("수위").font(.headline)
-                    Spacer()
-                    Text("\(value.level.rawValue) / 5  \(value.level.title)").font(.subheadline.weight(.medium))
-                        .foregroundStyle(.pink)
-                }
-                HStack(spacing: 6) {
-                    ForEach(AIRomanceLevel.allCases, id: \.self) { level in
-                        let selected = value.level == level
-                        Button {
-                            value.level = level
-                        } label: {
-                            VStack(spacing: 5) {
-                                Image(systemName: level.rawValue <= value.level.rawValue ? "heart.fill" : "heart")
-                                    .foregroundStyle(.pink)
-                                Text(level.title).font(.caption.weight(selected ? .semibold : .regular))
-                                    .lineLimit(1).minimumScaleFactor(0.75)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 54)
-                            .background(selected ? Color.pink.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 12))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("수위 \(level.rawValue)단계, \(level.title)")
-                        .accessibilityAddTraits(selected ? .isSelected : [])
+            if mode == .romance {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("수위").font(.headline)
+                        Spacer()
+                        Text("\(value.level.rawValue) / 5  \(value.level.title)").font(.subheadline.weight(.medium))
+                            .foregroundStyle(.pink)
                     }
-                }
-                Text(value.level.detail).font(.subheadline)
-                Text("“\(value.level.example)”").font(.subheadline.italic()).foregroundStyle(.secondary)
-            }.padding(.vertical, 6)
+                    HStack(spacing: 6) {
+                        ForEach(AIRomanceLevel.allCases, id: \.self) { level in
+                            let selected = value.level == level
+                            Button {
+                                value.level = level
+                            } label: {
+                                VStack(spacing: 5) {
+                                    Image(systemName: level.rawValue <= value.level.rawValue ? "heart.fill" : "heart")
+                                        .foregroundStyle(.pink)
+                                    Text(level.title).font(.caption.weight(selected ? .semibold : .regular))
+                                        .lineLimit(1).minimumScaleFactor(0.75)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 54)
+                                .background(selected ? Color.pink.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 12))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("수위 \(level.rawValue)단계, \(level.title)")
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                    Text(value.level.detail).font(.subheadline)
+                    Text("“\(value.level.example)”").font(.subheadline.italic()).foregroundStyle(.secondary)
+                }.padding(.vertical, 6)
+            }
             Picker("문체", selection: $value.style) {
                 ForEach(AIWritingStyle.allCases, id: \.self) { style in Text(style.label).tag(style) }
             }.pickerStyle(.segmented)
-        } header: { Text("로맨스 표현") }
-        footer: { Text("선택한 단계는 이 방의 표현 상한이에요. 관계의 속도는 대화에 따라 달라져요. Gemini가 답할 수 없는 장면은 건너뜁니다.") }
+        } header: { Text(mode.title) }
+        footer: {
+            if mode == .romance {
+                Text("선택한 단계는 이 방의 표현 상한이에요. 관계의 속도는 대화에 따라 달라져요. Gemini가 답할 수 없는 장면은 건너뜁니다.")
+            }
+        }
 
         Section {
-            field("두 사람의 관계", "예) 3개월 전 헤어진 연인", text: $value.relationship)
+            field("인물 간의 관계", mode == .romance ? "예) 3개월 전 헤어진 연인" : "예) 같은 팀의 오랜 동료", text: $value.relationship)
             if !isPreview || value.storyID == nil {
                 field("첫 장면", "예) 마지막 기차가 끊긴 역에서 만났다", text: $value.scene)
             }
             field("내 역할", "호칭, 성격, 상대가 아는 나의 모습", text: $value.role)
-            field("지켜 줬으면 하는 선", "예) 질투나 소유욕 표현은 빼 줘", text: $value.boundaries)
+            field("지켜 줬으면 하는 선", "예) 내 행동은 내가 정할게", text: $value.boundaries)
         } header: { Text("이 방만의 설정") }
         footer: { Text("설정은 이 방의 답장에만 사용됩니다. 캐릭터의 말투와 성격은 AI 프로필에서 편집하세요.") }
     }
@@ -202,19 +209,22 @@ struct AIRomanceMenu: View {
     let room: AIRoom
     let options: AIRomance
     let edit: () -> Void
+    private var mode: AIPlayMode { AIPlayMode(store.members(room)) }
 
     var body: some View {
         Menu {
-            Section("수위 · 이 방에만 적용") {
-                ForEach(AIRomanceLevel.allCases, id: \.self) { level in
-                    Button {
-                        var draft = room
-                        draft.romance?.level = level
-                        do { try store.storeRoom(draft) } catch { store.alert = error.localizedDescription }
-                    } label: {
-                        if options.level == level {
-                            Label("\(level.rawValue)  \(level.title)", systemImage: "checkmark")
-                        } else { Text("\(level.rawValue)  \(level.title)") }
+            if mode == .romance {
+                Section("수위 · 이 방에만 적용") {
+                    ForEach(AIRomanceLevel.allCases, id: \.self) { level in
+                        Button {
+                            var draft = room
+                            draft.romance?.level = level
+                            do { try store.storeRoom(draft) } catch { store.alert = error.localizedDescription }
+                        } label: {
+                            if options.level == level {
+                                Label("\(level.rawValue)  \(level.title)", systemImage: "checkmark")
+                            } else { Text("\(level.rawValue)  \(level.title)") }
+                        }
                     }
                 }
             }
@@ -230,11 +240,11 @@ struct AIRomanceMenu: View {
             }
         } label: {
             HStack(spacing: 3) {
-                Image(systemName: "heart.fill").foregroundStyle(.pink)
-                Text("\(options.level.rawValue)").font(.caption.bold())
+                Image(systemName: mode.symbol + ".fill").foregroundStyle(.pink)
+                if mode == .romance { Text("\(options.level.rawValue)").font(.caption.bold()) }
             }
         }
-        .accessibilityLabel("로맨스 수위 \(options.level.rawValue)단계 \(options.level.title)")
+        .accessibilityLabel(mode == .romance ? "로맨스 수위 \(options.level.rawValue)단계 \(options.level.title)" : "역할극 설정")
     }
 }
 

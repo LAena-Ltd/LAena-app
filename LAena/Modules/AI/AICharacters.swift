@@ -1,6 +1,6 @@
 import Foundation
 
-/// 내 계정에 복사할 수 있는 텍스트 프로필. 예시 대사는 말투 참고용이며 기록에 자동 삽입하지 않는다.
+/// 내 계정에 복사할 수 있는 캐릭터 프로필. 예시 대사는 말투 참고용이며 기록에 자동 삽입하지 않는다.
 struct AICharacter: Identifiable, Sendable {
     let id: String
     let series: String

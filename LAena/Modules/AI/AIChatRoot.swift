@@ -104,14 +104,10 @@ struct AIChatRoot: View {
                                 }.contextMenu {
                                     Button("프로필 편집", systemImage: "pencil") { editor = p }
                                     Button("자유 대화", systemImage: "bubble.left") { openDirect(p.id) }
-                                    if p.supportsRomance {
-                                        Button("자유 로맨스", systemImage: "heart") { openDirect(p.id, romance: true) }
-                                    }
+                                    Button(p.playMode.title, systemImage: p.playMode.symbol) { openDirect(p.id, romance: true) }
                                     Menu("새 방에서 시작", systemImage: "plus.bubble") {
-                                        Button("일반 대화") { openDirect(p.id, fresh: true) }
-                                        if p.supportsRomance {
-                                            Button("성인 로맨스") { openDirect(p.id, romance: true, fresh: true) }
-                                        }
+                                        Button("자유 대화") { openDirect(p.id, fresh: true) }
+                                        Button(p.playMode.title) { openDirect(p.id, romance: true, fresh: true) }
                                     }
                                 }
                             }
@@ -121,7 +117,7 @@ struct AIChatRoot: View {
                     .listRowBackground(Color.clear)
                     Button { stories = true } label: {
                         Label {
-                            Text("로맨스 시작").font(.subheadline.weight(.semibold))
+                            Text("로맨스와 역할극").font(.subheadline.weight(.semibold))
                         } icon: { Image(systemName: "heart.fill").foregroundStyle(.pink) }
                     }
                     Button("애니 캐릭터", systemImage: "person.crop.rectangle.stack") { characters = true }
@@ -193,7 +189,7 @@ private struct AIRoomRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
                     if room.romance != nil {
-                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
+                        Image(systemName: AIPlayMode(store.members(room)).symbol + ".fill").font(.caption2).foregroundStyle(.pink)
                     }
                     Text(store.title(room)).font(.headline).lineLimit(1)
                     if room.members.count > 1 {
