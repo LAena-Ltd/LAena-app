@@ -4,43 +4,75 @@ struct AIStoryBrowser: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AIChatStore.self) private var store
     @State private var custom = false
+    @State private var create = false
+    @State private var error = ""
     let open: (UUID) -> Void
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    ForEach(AIRomanceStory.all) { story in
-                        NavigationLink {
-                            AIStoryPreview(story: story, settings: story.settings, open: finish)
+                    Button("AI 직접 만들기", systemImage: "person.crop.circle.badge.plus") { create = true }
+                    Button("여러 명 초대 · 세부 설정", systemImage: "person.2") { custom = true }
+                    ForEach(store.archive.profiles.filter(\.supportsRomance)) { person in
+                        Button {
+                            beginFree(person.id)
                         } label: {
-                            HStack(spacing: 14) {
-                                AIAvatar(profile: store.archive.profiles.first { $0.storyID == story.id } ?? story.profile, size: 58)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(story.title).font(.headline)
-                                    Text("\(story.name) · \(story.age)세 · \(story.job)")
-                                        .font(.subheadline).foregroundStyle(.secondary)
-                                    Text(story.theme).font(.caption.weight(.medium)).foregroundStyle(story.profile.tint)
+                            HStack(spacing: 12) {
+                                AIAvatar(profile: person, size: 46)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(person.name).font(.headline)
+                                    Text(person.bio.isEmpty ? person.mention : person.bio)
+                                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                                 }
-                            }.padding(.vertical, 6)
-                        }
+                                Spacer()
+                                Image(systemName: "heart").foregroundStyle(.pink)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain)
                     }
                 } header: {
-                    Text("이야기를 선택하세요")
+                    Text("내 AI와 자유 로맨스")
                 } footer: {
-                    Text("사용자와 등장인물이 모두 성인인 이야기입니다. 새 방에서 시작하며 기존 대화는 그대로 남아요.")
+                    Text("모두 성인인 대화입니다. AI를 선택하면 정해진 상황 없이 대화하거나 이전 자유 로맨스를 이어갑니다.")
                 }
                 Section {
-                    Button("내가 만든 AI와 시작", systemImage: "person.badge.plus") { custom = true }
+                    DisclosureGroup("시나리오로 시작하기") {
+                        ForEach(AIRomanceStory.all) { story in
+                            NavigationLink {
+                                AIStoryPreview(story: story, settings: story.settings, open: finish)
+                            } label: {
+                                HStack(spacing: 14) {
+                                    AIAvatar(profile: store.archive.profiles.first { $0.storyID == story.id } ?? story.profile, size: 48)
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text(story.title).font(.headline)
+                                        Text("\(story.name) · \(story.age)세 · \(story.job)")
+                                            .font(.subheadline).foregroundStyle(.secondary)
+                                        Text(story.theme).font(.caption.weight(.medium)).foregroundStyle(story.profile.tint)
+                                    }
+                                }.padding(.vertical, 6)
+                            }
+                        }
+                    }
                 }
             }
             .navigationTitle("로맨스")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } } }
+            .alert("대화를 시작할 수 없어요", isPresented: .constant(!error.isEmpty)) {
+                Button("확인") { error = "" }
+            } message: { Text(error) }
+            .sheet(isPresented: $create) {
+                AIProfileEditor(value: AIProfile(), saved: { id in beginFree(id) })
+            }
             .sheet(isPresented: $custom) {
-                AIRoomEditor(value: AIRoom(members: [], search: false, romance: AIRomance()), saved: finish)
+                AIRoomEditor(value: AIRoom(members: [], search: false, romance: AIRomance(style: .chat)), saved: finish)
             }
         }
+    }
+
+    private func beginFree(_ id: UUID) {
+        do { finish(try store.freeChat(with: id, romance: true)) }
+        catch { self.error = error.localizedDescription }
     }
 
     private func finish(_ id: UUID) {

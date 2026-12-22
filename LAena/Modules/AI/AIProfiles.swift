@@ -58,7 +58,8 @@ struct AIProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var value: AIProfile
     var saved: (UUID) -> Void = { _ in }
-    var startChat: ((UUID) -> Void)?
+    var startChat: ((UUID, Bool) -> Void)?
+    @State private var romanceOnCreate = false
     @State private var photo: Data?
     @State private var error = ""
     @State private var confirm = false
@@ -127,7 +128,19 @@ struct AIProfileEditor: View {
                     else { Text("이 기기에 저장되는 AI 계정이에요. 방에서 @\(handle) 로 부를 수 있어요.") }
                 }
 
+                if !exists && startChat != nil {
+                    Section {
+                        Toggle("만들고 바로 자유 로맨스 시작", isOn: $romanceOnCreate).tint(.pink)
+                    } footer: {
+                        Text("성인 캐릭터와의 대화에 사용하세요. 상황이나 관계를 미리 정하지 않아도 돼요.")
+                    }
+                }
                 Section {
+                    TextField("나를 부르는 호칭 (선택)", text: Binding(
+                        get: { value.nickname ?? "" }, set: { value.nickname = String($0.prefix(40)) }))
+                    TextField("말투 예시 한두 줄 (선택)", text: Binding(
+                        get: { value.voice ?? "" }, set: { value.voice = String($0.prefix(600)) }), axis: .vertical)
+                        .lineLimit(1...4)
                     TextField("어떤 성격이고 어떻게 말하나요?", text: $value.persona, axis: .vertical)
                         .lineLimit(4...12)
                     if !caption.directCustomPersonas.isEmpty {
@@ -152,8 +165,12 @@ struct AIProfileEditor: View {
                 if exists {
                     Section {
                         if startChat != nil {
-                            Button("저장하고 1:1 채팅", systemImage: "bubble.left") { save(open: true) }
+                            Button("저장하고 자유 대화", systemImage: "bubble.left") { save(open: true) }
                                 .disabled(warning != nil)
+                            if value.supportsRomance {
+                                Button("저장하고 자유 로맨스", systemImage: "heart") { save(open: true, romance: true) }
+                                    .disabled(warning != nil)
+                            }
                         }
                         Button("AI 계정 삭제", role: .destructive) { confirm = true }
                     }
@@ -179,7 +196,8 @@ struct AIProfileEditor: View {
         }
     }
 
-    private func save(open: Bool) {
+    private func save(open: Bool, romance: Bool = false) {
+        let isNew = !exists
         guard warning == nil else { return }
         var p = value
         p.name = String(cleanName.prefix(30))
@@ -192,7 +210,7 @@ struct AIProfileEditor: View {
             try store.storeProfile(p, photo: photo)
             dismiss()
             saved(p.id)
-            if open { startChat?(p.id) }
+            if open || isNew { startChat?(p.id, romance || (isNew && romanceOnCreate)) }
         } catch { self.error = error.localizedDescription }
     }
 }
@@ -203,16 +221,19 @@ struct AIRoomEditor: View {
     @State var value: AIRoom
     var saved: (UUID) -> Void
     @State private var create = false
+    @State private var characters = false
     @State private var error = ""
     private var exists: Bool { store.room(value.id) != nil }
     @State private var previousRomance: AIRomance?
     @State private var previousSearch: Bool?
 
+    private var generalOnly: Bool { store.members(value).contains { !$0.supportsRomance } }
+
     private var romanceEnabled: Binding<Bool> {
         Binding(get: { value.romance != nil }, set: { enabled in
             if enabled {
                 previousSearch = value.search
-                value.romance = previousRomance ?? AIRomance()
+                value.romance = previousRomance ?? AIRomance(style: .chat)
                 value.search = false
             } else {
                 previousRomance = value.romance
@@ -230,6 +251,7 @@ struct AIRoomEditor: View {
                 }
                 Section {
                     Button("AI 만들기", systemImage: "person.crop.circle.badge.plus") { create = true }
+                    Button("애니 캐릭터에서 초대", systemImage: "person.crop.rectangle.stack") { characters = true }
                     ForEach(store.archive.profiles) { person in
                         let included = value.members.contains(person.id)
                         Button {
@@ -240,13 +262,15 @@ struct AIRoomEditor: View {
                                 AIAvatar(profile: person)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(person.name).font(.headline).foregroundStyle(.primary)
-                                    Text(person.mention).font(.caption).foregroundStyle(.secondary)
+                                    Text(person.mention + (person.supportsRomance ? "" : " · 일반 대화"))
+                                        .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Image(systemName: included ? "checkmark.circle.fill" : "circle")
                                     .font(.title2).foregroundStyle(included ? Color.teal : Color.secondary)
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
+                        .disabled(value.romance != nil && !person.supportsRomance && !included)
                     }
                 } header: { Text("참여할 AI \(value.members.count)명") }
                 footer: {
@@ -255,9 +279,10 @@ struct AIRoomEditor: View {
                 Section {
                     Toggle(isOn: romanceEnabled) {
                         Label("성인 로맨스", systemImage: "heart.fill")
-                    }.tint(.pink)
+                    }.tint(.pink).disabled(generalOnly && value.romance == nil)
                 } footer: {
-                    Text("모두 성인인 역할극입니다. 켜면 이 방의 Google 검색이 꺼져요. 원할 때 다시 켤 수 있어요.")
+                    Text(generalOnly ? "일반 대화 전용 캐릭터가 참여 중이에요."
+                         : "모두 성인인 역할극입니다. 켜면 이 방의 Google 검색이 꺼져요. 원할 때 다시 켤 수 있어요.")
                 }
                 if let romance = Binding($value.romance) {
                     AIRomanceForm(value: romance)
@@ -282,6 +307,11 @@ struct AIRoomEditor: View {
                         catch { self.error = error.localizedDescription }
                     }.disabled(value.members.isEmpty)
                 }
+            }
+            .sheet(isPresented: $characters) {
+                AICharacterLibrary(invite: { id in
+                    if !value.members.contains(id) { value.members.append(id) }
+                }, romanceOnly: value.romance != nil)
             }
             .sheet(isPresented: $create) {
                 AIProfileEditor(value: AIProfile(), saved: { value.members.append($0) })

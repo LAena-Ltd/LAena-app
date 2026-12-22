@@ -38,7 +38,9 @@
   - 기기의 Application Support/AI에 계정, 대화, 사진을 저장합니다. Gemini에는 이 방의 최근 메시지 최대 32개와 그중 사진 최대 2장, 답변 후보의 프로필 및 기억을 전송합니다. 메시지를 길게 눌러 원하는 계정의 기억에 추가한 뒤 편집하고 저장하면 다른 방에서도 참고합니다.
   - 한 번 보낼 때 Gemini에 한 번만 요청합니다. 대화 맥락에 맞게 최대 3명이 차례로 답하며 @계정으로 지정할 수 있습니다. AI 답장은 자동 요청을 만들지 않습니다. ‘대화 이어가기’를 누르면 한 차례 더 진행합니다. 검색과 API 사용에 비용이 들 수 있습니다.
   - 새 입력으로 이전 요청을 취소하거나 중지할 수 있습니다. ‘읽음’은 모델 응답이 도착해 첫 답장이 저장된 상태입니다. ‘작성 중’은 응답 대기와 답장이 순서대로 표시되는 동안 나옵니다.
-  - **로맨스 시작**에서 성인 캐릭터 6명 중 한 명을 고르면 첫 대사와 답장 후보가 있는 새 방이 열립니다. 같은 이야기를 다시 시작하면 편집한 계정을 유지하고 새 방을 만듭니다. 직접 만든 캐릭터는 ‘내가 만든 AI와 시작’에서 고르거나 기존 채팅방 설정에서 ‘성인 로맨스’를 켭니다.
+  - **로맨스 시작**에서 직접 만든 성인 AI를 고르거나 새로 만듭니다. 빈 방에서 시작하며 첫 장면이나 관계를 입력할 필요가 없습니다. 내가 먼저 쓰거나 ‘AI가 먼저 말 걸기’를 누를 수 있습니다. 호칭과 말투 예시는 프로필에 적습니다. 친구 아이콘을 길게 누르면 ‘새 방에서 시작’을 고를 수 있습니다. 기존 여섯 이야기는 ‘시나리오로 시작하기’에 있습니다.
+  - **애니 캐릭터**에서 작품, 이름, 별명으로 찾아 선택할 수 있습니다. 처음 선택할 때 내 AI로 복사하고, 다시 선택할 때는 내가 고친 프로필을 유지합니다. 대화와 로맨스는 따로 열리며, 일반 대화 전용 인물이 포함된 방에서는 성인 로맨스가 꺼집니다. 아이콘은 SF Symbols이며 예시 대사는 앱을 위해 따로 작성했습니다.
+  - 비공식 프로필 17개의 배경 설정은 [유녀전기](https://youjo-senki.jp/character.html), [최애의 아이](https://ichigoproduction.com/Season3/chara/memcho.html) 및 [ABEMA 인물 소개](https://times.abema.tv/articles/-/10087543), [스파이 패밀리](https://spy-family.net/tvseries/), [주술회전](https://jujutsukaisen.jp/character/index_1st.php), [카우보이 비밥](https://www.cowboy-bebop.net/world/)을 참고했습니다.
   - 방별 표현 상한은 1 설렘, 2 플러팅, 3 입맞춤, 4 뜨거운 밤, 5 성인입니다. 기본값은 2입니다. 하트 메뉴에서 바꾸거나 방 설정에서 문체, 시작 관계, 내 역할과 경계를 편집하세요. 수위 변경 시 작성 중인 요청이 중지됩니다. 로맨스 방을 시작할 때는 Google 검색이 기본으로 꺼집니다.
   - 수위는 대화 지침이며 Gemini의 응답을 보장하지 않습니다. API가 차단 상태를 돌려주면 앱에서 장면을 전환하고 자동으로 다시 호출하지 않습니다. 하트 메뉴에서 직접 장면을 넘길 수도 있습니다. 이전 대화와 사진은 기기에 보존하며 이후 요청에는 새 장면부터 보냅니다. 캐릭터의 기억과 방에 적어 둔 관계 및 경계는 유지됩니다.
 - **Python 탭**: iPad 안의 Python 3.12(BeeWare Python-Apple-support)로 스크립트를 쓰고 바로 실행합니다. 출력은 콘솔에, ■로 KeyboardInterrupt.
@@ -97,7 +99,7 @@ Tools/build-check.sh
 Gemini 요청 구성, 발화자 제한, 취소, 재시도 및 저장을 Mac에서 오프라인으로 검사하려면 다음 명령을 실행합니다.
 
 ```bash
-xcrun swiftc -parse-as-library LAena/Modules/AI/{AIModels,AIRomance,AIGemini,AIChatStore}.swift Tests/AIChatTests.swift -o /tmp/laena-ai-tests
+xcrun swiftc -parse-as-library LAena/Modules/AI/{AIModels,AICharacters,AIRomance,AIGemini,AIChatStore}.swift Tests/AIChatTests.swift -o /tmp/laena-ai-tests
 /tmp/laena-ai-tests
 ```
 

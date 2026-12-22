@@ -60,7 +60,7 @@ struct AIConversation: View {
                         Button("채팅방 사진", systemImage: "photo.on.rectangle") { gallery = true }
                             .disabled(!room.messages.contains { $0.photo != nil })
                         Button("참여자 초대 및 방 설정", systemImage: "person.2") { editRoom(room) }
-                        if room.romance == nil {
+                        if room.romance == nil && people.allSatisfy(\.supportsRomance) {
                             Button("성인 로맨스 설정", systemImage: "heart") { editRoom(room) }
                         }
                         Button("AI 설정", systemImage: "gearshape") { settings() }
@@ -97,18 +97,19 @@ struct AIConversation: View {
                             Label("Google API 키 설정", systemImage: "key.fill").padding(.vertical, 4)
                         }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                     }
-                    VStack(spacing: 10) {
-                        if let romance = room.romance {
-                            if !romance.scene.isEmpty {
-                                Text(romance.scene).font(.subheadline).foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center).frame(maxWidth: 400)
-                            }
-                            suggestion("사실 오늘은 꼭 하고 싶은 말이 있었어.", icon: "heart")
-                            suggestion("지금 무슨 생각 하고 있어?", icon: "ellipsis.bubble")
-                        } else {
-                            suggestion(group ? "다들 오늘 뭐 했어?" : "반가워! 너는 뭘 좋아해?", icon: "hand.wave")
-                            suggestion(group ? "이번 주말에 뭐 할지 같이 정해 보자" : "요즘 들을 만한 노래 추천해 줘", icon: "sparkles")
-                        }
+                    if let romance = room.romance, !romance.scene.isEmpty {
+                        Text(romance.scene).font(.subheadline).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center).frame(maxWidth: 400)
+                    }
+                    if store.typing[room.id] == nil && store.failures[room.id] == nil {
+                        Button {
+                            if caption.hasDirectAPIKey { store.resume(room.id) } else { settings() }
+                        } label: {
+                            Label("AI가 먼저 말 걸기", systemImage: "bubble.left.and.text.bubble.right")
+                                .font(.subheadline.weight(.medium))
+                                .padding(.horizontal, 18).padding(.vertical, 12)
+                                .background(Color(uiColor: .systemBackground), in: Capsule())
+                        }.buttonStyle(.plain)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: max(0, proxy.size.height - 54))

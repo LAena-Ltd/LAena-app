@@ -52,11 +52,17 @@ struct AIRomance: Codable, Equatable, Sendable {
         let writing = style == .chat
             ? "실제 메신저처럼 짧은 대사만 한두 문장. 지문, 따옴표, 이름표는 쓰지 마."
             : "인물 자신의 감각이나 동작을 *별표 사이*에 짧게, 대사는 별도 줄에 따옴표 없이 써. 대사만으로 충분한 순간엔 지문을 생략해. 2~5문장이면 돼."
+        let relation = relationship.isEmpty
+            ? "미리 정한 관계는 없어. 서로의 호감, 친밀도, 과거를 단정하지 말고 실제로 주고받은 말에 맞춰 천천히 발전시켜."
+            : relationship
+        let setting = scene.isEmpty
+            ? "일상에서 자유롭게 대화해. 미리 정한 사건이나 장소로 유도하지 말고 상대가 꺼낸 화제를 따라가."
+            : "첫 장면: \(scene)"
         return """
             모두 성인인 허구의 로맨스야. 서사 안의 시간과 장소를 따라가. 등장인물 각자의 욕구, 약점과 말버릇을 살려.
-            시작 관계: \(relationship.isEmpty ? "서로 호감을 느끼는 사이" : relationship)
+            시작 관계: \(relation)
             사용자의 역할: \(role.isEmpty ? "대화에서 드러난 부분만" : role)
-            \(afterCut ? "새 장면에서 시작해. 지나간 장면을 다시 묘사하지 마." : "첫 장면: \(scene)")
+            \(afterCut ? "새 장면에서 시작해. 지나간 장면을 다시 묘사하지 마." : setting)
             사용자 경계: \(boundaries.isEmpty ? "사용자가 밝히는 선을 지켜." : boundaries)
             친밀도 상한 \(level.rawValue)/5 · \(level.title). \(level.detail)
             상한까지 갈 필요는 없어. 현재 장면과 상대가 보인 호감에 맞춰 한 박자씩. 거절하거나 주저하면 바로 물러나고, 낮춘 수위와 경계를 과거 대화나 인물 설정보다 우선해.

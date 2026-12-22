@@ -10,6 +10,7 @@ struct AIChatRoot: View {
     @State private var removing: AIRoom?
     @State private var settings = false
     @State private var stories = false
+    @State private var characters = false
     @State private var query = ""
     @State private var column: NavigationSplitViewColumn = .sidebar
     @AppStorage("ai.lastRoom") private var lastRoom = ""
@@ -59,9 +60,9 @@ struct AIChatRoot: View {
         }
         .onChange(of: selection) { _, id in if let id { lastRoom = id.uuidString } }
         .sheet(isPresented: $stories) { AIStoryBrowser(open: open) }
+        .sheet(isPresented: $characters) { AICharacterLibrary(open: open) }
         .sheet(item: $editor) { person in
-            let isNew = store.profile(person.id) == nil
-            AIProfileEditor(value: person, saved: { id in if isNew { openDirect(id) } }, startChat: openDirect)
+            AIProfileEditor(value: person, startChat: { id, romance in openDirect(id, romance: romance) })
         }
         .sheet(item: $roomEditor) { room in AIRoomEditor(value: room, saved: open) }
         .sheet(isPresented: $settings) { NavigationStack { AISettings(modal: true) } }
@@ -102,7 +103,16 @@ struct AIChatRoot: View {
                                     }
                                 }.contextMenu {
                                     Button("프로필 편집", systemImage: "pencil") { editor = p }
-                                    Button("1:1 채팅", systemImage: "bubble.left") { openDirect(p.id) }
+                                    Button("자유 대화", systemImage: "bubble.left") { openDirect(p.id) }
+                                    if p.supportsRomance {
+                                        Button("자유 로맨스", systemImage: "heart") { openDirect(p.id, romance: true) }
+                                    }
+                                    Menu("새 방에서 시작", systemImage: "plus.bubble") {
+                                        Button("일반 대화") { openDirect(p.id, fresh: true) }
+                                        if p.supportsRomance {
+                                            Button("성인 로맨스") { openDirect(p.id, romance: true, fresh: true) }
+                                        }
+                                    }
                                 }
                             }
                         }.padding(.vertical, 4)
@@ -114,6 +124,8 @@ struct AIChatRoot: View {
                             Text("로맨스 시작").font(.subheadline.weight(.semibold))
                         } icon: { Image(systemName: "heart.fill").foregroundStyle(.pink) }
                     }
+                    Button("애니 캐릭터", systemImage: "person.crop.rectangle.stack") { characters = true }
+                        .font(.subheadline)
                     Menu("AI 프로필 관리", systemImage: "person.2") {
                         Button("AI 만들기", systemImage: "plus") { editor = AIProfile() }
                         ForEach(store.archive.profiles) { p in
@@ -156,20 +168,24 @@ struct AIChatRoot: View {
         column = .detail
     }
 
-    private func openDirect(_ id: UUID) {
-        if let room = store.archive.rooms.first(where: { $0.members == [id] }) {
-            open(room.id)
-        } else {
-            let room = AIRoom(members: [id])
-            do { try store.storeRoom(room); open(room.id) }
-            catch { store.alert = error.localizedDescription }
-        }
+    private func openDirect(_ id: UUID, romance: Bool = false, fresh: Bool = false) {
+        do { open(try store.freeChat(with: id, romance: romance, fresh: fresh)) }
+        catch { store.alert = error.localizedDescription }
     }
 }
 
 private struct AIRoomRow: View {
     @Environment(AIChatStore.self) private var store
     let room: AIRoom
+
+    private var preview: String {
+        if let message = room.messages.last { return message.preview }
+        let members = store.members(room)
+        if members.count == 1, let person = members.first {
+            return person.bio.isEmpty ? person.mention : person.bio
+        }
+        return members.map(\.name).joined(separator: ", ")
+    }
 
     var body: some View {
         HStack(spacing: 11) {
@@ -194,7 +210,7 @@ private struct AIRoomRow: View {
                 } else if store.failures[room.id] != nil {
                     Label("답장 실패", systemImage: "exclamationmark.circle").font(.subheadline)
                 } else {
-                    Text(room.messages.last?.preview ?? store.members(room).map(\.name).joined(separator: ", "))
+                    Text(preview)
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

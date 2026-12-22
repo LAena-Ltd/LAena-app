@@ -11,6 +11,14 @@ struct AIProfile: Identifiable, Codable, Sendable {
     var color = 0
     var symbol = "face.smiling.fill"
     var storyID: String?
+    var characterID: String?
+    var voice: String?
+    var nickname: String?
+
+    var supportsRomance: Bool {
+        guard let characterID else { return true }
+        return AICharacter.all.first { $0.id == characterID }?.adult == true
+    }
 
     var mention: String { "@" + handle }
 
@@ -91,7 +99,7 @@ struct AITurn: Sendable {
         self.model = model
         self.directory = directory
         self.continuing = continuing
-        romance = room.romance
+        romance = members.allSatisfy(\.supportsRomance) ? room.romance : nil
         // 전환 이전 기록은 기기에만 남긴다. 거부된 장면의 글과 사진도 다음 요청에 싣지 않는다.
         if let cut = room.messages.lastIndex(where: { $0.chapter?.isCut == true }) {
             messages = Array(room.messages[cut...].suffix(32))

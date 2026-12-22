@@ -117,6 +117,7 @@ struct AIChatTests {
         precondition(!FileManager.default.fileExists(atPath: avatar.path) && !FileManager.default.fileExists(atPath: photo.path))
         print("PASS 연속 전송 / 읽음·작성 중 / 수동 이어가기 / 취소·실패 / 재실행·사진 삭제")
         try await romance()
+        try await freeChat()
     }
 
     @MainActor
@@ -197,5 +198,71 @@ struct AIChatTests {
         precondition(restored.room(id)?.romance == edited.romance && restored.room(id)?.messages.last?.chapter == .transition)
         precondition(restored.room(oldRoom.id)?.messages[0].text == "기존 기록")
         print("PASS 이전 버전 보존 / 캐릭터와 계정 충돌 / 방별 수위 5단계 / 거절·장면 분리 / 사진 재전송 방지")
+    }
+
+    @MainActor
+    private static func freeChat() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let mock = MockChat()
+        let store = AIChatStore(directory: base, readKey: { "test" }, transport: { turn, _ in try await mock.reply(turn) })
+        let own = AIProfile(name: "내 친구", handle: "memcho", persona: "느긋하게", voice: "마실 거부터 고르자", nickname: "팀장님")
+        try store.storeProfile(own, photo: nil)
+        let ordinary = try store.freeChat(with: own.id, romance: false)
+        let personal = try store.freeChat(with: own.id, romance: true)
+        let empty = store.room(personal)!
+        precondition(ordinary != personal && empty.romance?.style == .chat && !empty.search)
+        precondition(empty.messages.isEmpty && empty.romance?.relationship == "" && empty.romance?.scene == "")
+        let reopen = try store.freeChat(with: own.id, romance: true)
+        precondition(reopen == personal)
+        let new = try store.freeChat(with: own.id, romance: true, fresh: true)
+        precondition(new != reopen && store.room(new)!.messages.isEmpty)
+        store.resume(personal)
+        store.resume(personal)
+        try await Task.sleep(for: .milliseconds(1200))
+        let calls = await mock.turns
+        precondition(calls.count == 1 && calls[0].messages.isEmpty && !calls[0].continuing)
+        let opening = try AIGemini.makeRequest(calls[0], key: "test")
+        let raw = String(decoding: opening.httpBody!, as: UTF8.self)
+        precondition(raw.contains("먼저 말을 걸어") && raw.contains("팀장님") && raw.contains("마실 거부터 고르자"))
+        precondition(!raw.contains("서로 호감을 느끼는 사이") && !raw.contains("마지막 사용자 메시지에 답장해"))
+        precondition(store.room(personal)?.messages.count == 1 && store.room(personal)?.messages.first?.author == own.id)
+        let story = AIRomanceStory.all[0]
+        let fixed = try store.beginStory(story, settings: story.settings)
+        let free = try store.freeChat(with: store.room(fixed)!.members[0], romance: true)
+        precondition(free != fixed && store.room(free)!.messages.isEmpty)
+        let library = AICharacter.all
+        precondition(library.count == 17 && Set(library.map(\.id)).count == 17)
+        precondition(Set(library.map(\.series)) == Set(AICharacter.seriesNames))
+        for name in ["타냐 데그라챠프", "멤쵸", "MEMCHO", "미야코", "카나", "이치고", "주술회전"] {
+            precondition(library.contains { $0.matches(name) })
+        }
+        for character in library {
+            let p = try store.addCharacter(character)
+            precondition(!p.persona.isEmpty && p.voice != nil && p.supportsRomance == character.adult)
+        }
+        let mem = library.first { $0.id == "memcho" }!
+        var edited = try store.addCharacter(mem)
+        precondition(edited.handle == "memcho_2")
+        edited.name = "내가 고친 이름"
+        try store.storeProfile(edited, photo: nil)
+        let again = try store.addCharacter(mem)
+        precondition(again.id == edited.id && again.name == edited.name)
+        let originalCount = store.archive.profiles.count
+        for id in ["tanya", "kana"] {
+            let p = try store.addCharacter(library.first { $0.id == id }!)
+            _ = try store.freeChat(with: p.id, romance: false)
+            do { _ = try store.freeChat(with: p.id, romance: true); fatalError() }
+            catch is AIChatStore.ValidationError {}
+            let mixed = AIRoom(members: [p.id, again.id], romance: AIRomance())
+            do { try store.storeRoom(mixed); fatalError() }
+            catch is AIChatStore.ValidationError {}
+            let turn = AITurn(room: mixed, members: [p, again], user: "me", model: "gemini-3.8-flash", directory: base, continuing: false)
+            precondition(turn.romance == nil)
+        }
+        let restored = AIChatStore(directory: base, readKey: { nil })
+        precondition(restored.archive.profiles.count == originalCount && restored.profile(own.id)?.nickname == "팀장님")
+        precondition(restored.profile(again.id)?.name == edited.name)
+        print("PASS 자유 대화와 시나리오 분리 / 첫마디 한 번 / 17개 프로필 검색·수정·저장 / 일반 대화 전용 방")
     }
 }
