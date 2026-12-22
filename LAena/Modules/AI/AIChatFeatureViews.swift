@@ -238,8 +238,24 @@ struct AIWorldEditor: View {
                     Section {
                         if room.usesActions { field("장소", $world.place) }
                         field("극중 시간", $world.time)
+                        HStack {
+                            ForEach([1, 5, 10, 30], id: \.self) { minutes in
+                                Button("+\(minutes)분") {
+                                    world.time = AIStoryClock.advancing(world.time, by: minutes)
+                                }
+                                .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                                .frame(maxWidth: .infinity)
+                            }
+                        }
+                        if let previous = room.previousStoryTime {
+                            Button {
+                                world.time = previous
+                            } label: {
+                                Label("이전 시각으로 되돌리기 · \(previous)", systemImage: "clock.arrow.circlepath")
+                            }.disabled(previous == world.time)
+                        }
                     } header: { Text("현재 장면") }
-                    footer: { Text("극중 시간은 이야기의 흐름을 따라가요. 앱을 닫아 두거나 선톡이 와도 시간이 흐르지 않아요.") }
+                    footer: { Text("대화 중에는 시각이 유지돼요. 여기서 조절하고 저장하거나 대화 첫머리에 (5분 뒤), (오후 8시)처럼 적어 주세요.") }
                 }
                 if people.count > 1 {
                     Section {

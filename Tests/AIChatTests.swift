@@ -126,6 +126,7 @@ struct AIChatTests {
         try await restoreRomance()
         try await storyFeatures()
         try await storyTimeHistoryAndAffinity()
+        try await storyClock()
         try await contactRules()
         try await freeChat()
         try builtInManagement()
@@ -497,7 +498,7 @@ struct AIChatTests {
         let r = AIRoom(members: [a.id,b.id], search: false, romance: AIRomance())
         try app.storeRoom(r)
         let id = r.id
-        precondition(app.send("@haru 다음에 어디로 갈까?", photo: nil, to: id))
+        precondition(app.send("(저녁)\n@haru 다음에 어디로 갈까?", photo: nil, to: id))
         try await Task.sleep(for: .milliseconds(1480))
         let first = app.room(id)!
         precondition(first.state.place == "기차역" && first.state.actors[a.id]?.items == "승차권")
@@ -514,7 +515,7 @@ struct AIChatTests {
         try await Task.sleep(for: .milliseconds(800))
         let rolled = app.room(id)!
         let rolledLog = rolled.history(profiles: app.profiles, memories: app.memory.items)
-        precondition(rolledLog.count == 1 && rolledLog[0].place == "강변")
+        precondition(rolledLog.count == 2 && rolledLog[0].place == "강변" && rolledLog[1].time == "저녁")
         precondition(rolledLog[0].changes.contains { $0.delta == -5 && $0.after == "경쟁 45" })
         precondition(rolled.choices?.versions.count == 2 && rolled.messages.count == first.messages.count)
         precondition(rolled.state.place == "강변" && rolled.state.actors[a.id]?.items == "지도")
@@ -524,7 +525,7 @@ struct AIChatTests {
         let loaded = try app.loadPoint(point, from: id)
         let branch = app.room(loaded)!
         let originalLog = branch.history(profiles: app.profiles, memories: app.memory.items)
-        precondition(originalLog.count == 1 && originalLog[0].time == "저녁" && originalLog[0].place == "기차역")
+        precondition(originalLog.count == 2 && originalLog[0].time == "저녁" && originalLog[0].place == "기차역")
         precondition(originalLog[0].changes.contains { $0.delta == 5 && $0.after == "신뢰 55" })
         precondition(branch.state == first.state && branch.lastContent?.text == first.lastContent?.text)
         precondition(branch.contact == .off && branch.saves == nil && branch.choices == nil)
@@ -567,7 +568,7 @@ struct AIChatTests {
             let alternate = turn.alternativeTo != nil
             let note = AIMemoryNote(kind: .relationship, text: alternate ? "점점 조심스러워진다" : "진심을 털어놓아 믿음이 생겼다", affinity: alternate ? -1 : 3)
             return AIResponse(replies: [AIReply(profile: turn.speakers[0], text: alternate ? "생각할 시간을 줘." : "마음이 놓여.", note: note,
-                                                change: AIWorldChange(time: "새벽 두 시", place: "부둣가"))])
+                                                change: AIWorldChange(place: "부둣가"))])
         }
         let a = app.profiles[0], b = app.profiles[1]
         let id = try app.freeChat(with: a.id, romance: true)
@@ -584,7 +585,7 @@ struct AIChatTests {
         let after = app.room(id)!
         let turn = app.makeTurn(after, forced: a.id)
         let story = try request(turn)
-        precondition(story.contains("새벽 두 시") && story.contains("극중 시간") && !story.contains("현재 시각은"))
+        precondition(story.contains("전날 밤") && story.contains("극중 시간") && !story.contains("현재 시각은"))
         precondition(!story.contains(app.memory.items.first!.date.ISO8601Format()))
         precondition(turn.memory.recalls[a.id]?.facts.first?.date == nil)
         let online = try request(app.makeTurn(AIRoom(members: [a.id,b.id], romance: AIRomance(style: .chat))))
@@ -594,8 +595,9 @@ struct AIChatTests {
         let initiative = try request(proactive)
         precondition(!initiative.contains("시간이 흘렀어") && initiative.contains("같은 순간"))
         scene = after.state
-        scene.apply(AIWorldChange(time: "저녁"), by: a.id, turn: proactive)
-        precondition(scene.time == "새벽 두 시" && score(app, id) == 53)
+        let proposed = try JSONDecoder().decode(AIWorldChange.self, from: Data(#"{"time":"저녁"}"#.utf8))
+        scene.apply(proposed, by: a.id, turn: proactive)
+        precondition(scene.time == "전날 밤" && score(app, id) == 53)
         let save = try app.savePoint(in: id, name: "부두")
         app.reroll(id)
         try await Task.sleep(for: .milliseconds(760))
@@ -660,6 +662,58 @@ struct AIChatTests {
         try restart.deleteMemory(for: a.id)
         precondition(score(restart,id) == 50 && score(restart,branch) == 50)
         print("PASS 극중 시간·선톡 분리 / 장면·관계 이력 / 리롤·분기·장면 전환·초대·재실행·160개 한도 호감도 보존")
+    }
+
+    @MainActor
+    private static func storyClock() async throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let app = AIChatStore(directory: path, readKey: { "mock" }) { turn, _ in
+            let first = #"[{"speaker":"haru","text":"응!","action":"고개를 든다.","state":{"time":"오후 8시 30분","place":"카페"}},{"speaker":"luka","text":"나도!","action":"웃는다.","state":{"time":"저녁 9시"}}]"#
+            let alt = #"[{"speaker":"luka","text":"맞아.","action":"끄덕인다.","state":{"time":"밤 11시"}}]"#
+            return try AIGemini.parse(payload(turn.alternativeTo == nil ? first : alt), status: 200, turn: turn)
+        }
+        let start = "오후 8시"
+        for text in ["안녕", "지금 몇 시야?", "30분 뒤에 만나자", "30분 뒤?", "다음 날 아침에 갈래?", "(시계를 본다)", "(한 시간 뒤에 열릴 공연을 떠올린다)", "30분이 지났다고?", "오후 9시까지 기다려"] {
+            precondition(AIStoryClock.cue(in: text, from: start) == nil, text)
+        }
+        precondition(AIStoryClock.cue(in: "(오후 8시) 안녕", from: "") == start)
+        precondition(AIStoryClock.cue(in: "(다음 날 아침)", from: start) == "다음 날 아침")
+        precondition(AIStoryClock.cue(in: "한 시간 반 뒤에 올게", from: start) == nil)
+        precondition(AIStoryClock.cue(in: "(한 시간 뒤)", from: start) == "오후 9시")
+        precondition(AIStoryClock.advancing("다음 날 00:15", by: 5) == "다음 날 00:20")
+        precondition(AIStoryClock.immediateAction("30분 뒤, 고개를 든다.") == "고개를 든다.")
+        precondition(AIStoryClock.immediateAction("30분 뒤에 올 버스를 기다린다.") == "30분 뒤에 올 버스를 기다린다.")
+        precondition(AIStoryClock.cue(in: "30분이 지났다.", from: "23:45") == "다음 날 00:15")
+        precondition(AIStoryClock.cue(in: "(5분 후)", from: "새벽 두 시") == "오전 2시 5분")
+        precondition(AIStoryClock.advancing("저녁", by: 5) == "저녁 · 5분 뒤")
+        let room = AIRoom(members: Array(app.profiles.prefix(2).map(\.id)), search: false, romance: AIRomance())
+        try app.storeRoom(room)
+        try app.editWorld(AIWorld(time: start), roomID: room.id)
+        let request = try AIGemini.makeRequest(app.makeTurn(app.room(room.id)!), key: "fake")
+        let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+        let config = try JSONSerialization.data(withJSONObject: body["generationConfig"]!)
+        precondition(!String(decoding: config, as: UTF8.self).contains(#""time""#))
+        precondition(app.send("안녕", photo: nil, to: room.id))
+        try await Task.sleep(for: .milliseconds(2100))
+        let answered = app.room(room.id)!
+        precondition(answered.messages.filter { $0.author != nil }.count == 2 && answered.state.place == "카페")
+        precondition(answered.state.time == start && answered.previousStoryTime == nil)
+        precondition(app.send("(5분 뒤) 이제 가자.", photo: nil, to: room.id))
+        try await Task.sleep(for: .milliseconds(2100))
+        let moved = app.room(room.id)!
+        precondition(moved.state.time == "오후 8시 5분" && moved.previousStoryTime == start)
+        let point = try app.savePoint(in: room.id, name: "카페")
+        app.reroll(room.id)
+        try await Task.sleep(for: .milliseconds(800))
+        precondition(app.room(room.id)?.choices?.selected == 1 && app.room(room.id)?.state.time == moved.state.time)
+        try app.selectAnswer(0, in: room.id)
+        let branch = try app.loadPoint(point, from: room.id)
+        app.nextScene(room.id, description: "다음 날 아침, 창가에 햇빛이 비친다.")
+        let reopened = AIChatStore(directory: path, readKey: { nil })
+        precondition(reopened.room(room.id)?.state.time == "다음 날 아침")
+        precondition(reopened.room(branch)?.state.time == moved.state.time)
+        print("PASS 극중 시계 고정 / 약속·질문 제외 / 시간 지문 1회 반영 / 단체·리롤·분기·장면 전환")
     }
 
     @MainActor

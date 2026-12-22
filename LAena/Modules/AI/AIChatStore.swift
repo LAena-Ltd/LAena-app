@@ -276,7 +276,8 @@ final class AIChatStore {
         let first = AIMessage(author: person.id, name: person.name, text: story.openingText(settings.style), chapter: .opening)
         var options = settings
         options.storyID = story.id
-        let room = AIRoom(title: story.title, members: [person.id], search: false, messages: [first], romance: options)
+        var room = AIRoom(title: story.title, members: [person.id], search: false, messages: [first], romance: options)
+        room.setOpeningTime()
         next.rooms.insert(room, at: 0)
         try save(next)
         return room.id
@@ -378,6 +379,7 @@ final class AIChatStore {
             }
         } else {
             if let interval = value.contact, interval != .off { value.contactEnabledAt = Date() }
+            if value.messages.isEmpty { value.setOpeningTime() }
             if value.isGroup && value.messages.isEmpty {
                 let invited = value.members
                 value.members = []
@@ -482,10 +484,19 @@ final class AIChatStore {
         var message = message
         updated.choices = nil
         if message.mine { updated.contactAttempt = nil }
+        // 1건의 사용자 입력을 저장할 때만 진행한다. 단체 답장, 재시도, 리롤에서는 다시 계산하지 않는다.
+        let nextTime = updated.usesStoryTime && (message.mine || message.chapter == .transition)
+            ? AIStoryClock.cue(in: message.text, from: updated.state.time, scene: message.chapter == .transition)
+            : nil
         if message.chapter?.isCut == true {
             next.memory?.retire(id)
             if updated.inheritedMemories != nil { updated.inheritedMemories = [] }
             updated.world?.resetScene()
+        }
+        if let nextTime {
+            var world = updated.state
+            world.time = nextTime
+            updated.world = world
         }
         message.worldAfter = updated.world
         if let turn, let author = message.author, let reply {
@@ -736,6 +747,7 @@ extension AIChatStore {
         }
         guard choices.messageID == last.id, choices.versions.indices.contains(choices.selected) else { return nil }
         base.world = choices.before
+        if room.usesStoryTime { base.world?.time = room.state.time }
         base.choices = nil
         for i in base.messages.indices.reversed() {
             if base.messages[i].membership != nil { continue }
@@ -795,6 +807,8 @@ extension AIChatStore {
         guard let i = archive.rooms.firstIndex(where: { $0.id == room.id }),
               let j = room.messages.indices.last, room.messages[j].id == choices.messageID else { return }
         let option = choices.versions[choices.selected]
+        var world = option.world
+        if room.usesStoryTime { world.time = room.state.time }
         var next = archive
         // 이전 답변의 기억 중 이미 저장하거나 분기한 시점에서 필요한 것만 보관한다.
         var book = book
@@ -823,8 +837,8 @@ extension AIChatStore {
         next.rooms[i].messages[j].replyMemoryIDs = Set(option.memories.map(\.id)).union(option.inherited ?? [])
         next.rooms[i].messages[j].text = option.text
         next.rooms[i].messages[j].references = option.references
-        next.rooms[i].messages[j].worldAfter = option.world
-        next.rooms[i].world = option.world
+        next.rooms[i].messages[j].worldAfter = world
+        next.rooms[i].world = world
         next.rooms[i].choices = choices
         next.rooms[i].updated = Date()
         try save(next)

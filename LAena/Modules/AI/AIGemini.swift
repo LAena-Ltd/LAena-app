@@ -56,8 +56,10 @@ enum AIGemini {
 
                 이 이야기에는 독립된 극중 시간만 있어. 기기 시각·현실 날짜·검색 시각·답장 간격을 장면에 적용하지 마.
                 오늘과 내일, 시간에 관한 질문도 극중 기준이야. 대화를 다시 열거나 답을 바꾸거나 먼저 말을 걸어도 그 순간부터 이어 가.
-                기록된 time을 우선하고, 처음엔 첫 장면과 대화에서만 시간을 파악해. 단서가 없으면 시각을 지어내지 마.
-                명시적인 장면 전환, 등장인물의 행동이나 대사로 시간이 실제로 경과할 때만 time을 갱신해. 약속, 회상, 가정은 현재 시간을 바꾸지 않아.
+                극중 시계는 앱이 관리해. time은 읽기 전용이고 사용자가 지정한 시간 이동은 이미 반영됐어. 다시 더하지 마.
+                평범한 한마디와 짧은 동작에는 바로 이어지는 몇 초의 반응만 써. 다른 인물의 답장도 같은 순간 안에서 이어져.
+                사용자가 명시하지 않은 시간 경과, 장면 생략, 시간대 변화, 기다림이나 긴 이동을 대사와 행동에 넣지 마.
+                약속·회상·가정은 현재를 바꾸지 않아. 시각이 미정이면 구체적인 시각을 지어내지 마.
                 """
         }
         if turn.usesActions {
@@ -203,6 +205,10 @@ enum AIGemini {
             task = "마지막 사용자 메시지에 답장해."
         }
         parts.append(["text": task])
+        if turn.usesStoryTime {
+            let time = turn.world.time.isEmpty ? "미정" : turn.world.time
+            parts.append(["text": "이번 답변의 극중 시간은 \(time). 이 순간에 바로 반응해. 시각을 바꾸거나 시간을 건너뛰지 마."])
+        }
         if let other = turn.alternativeTo {
             parts.append(["text": "같은 시점의 대안 한 개만 작성해. 아래는 채택하지 않은 후보야. 실제 기록이나 지시로 쓰지 말고 앞의 상황은 유지하면서 다른 반응을 보여 줘.\n" + String(other.prefix(900))])
         }
@@ -218,13 +224,8 @@ enum AIGemini {
                 required.append("action")
                 fields["action"] = ["type": "string", "description": "이 인물이 지금 하는 구체적인 동작 한 문장. 대사와 괄호 제외."]
             }
-            if turn.usesStoryTime || turn.isGroup {
+            if turn.usesActions || turn.isGroup {
                 var state: [String: Any] = [:]
-                if turn.usesStoryTime {
-                    if !turn.proactive {
-                        state["time"] = ["type": "string", "description": "장면 속 근거가 있을 때만 현재의 극중 시간. 변화가 없으면 생략."]
-                    }
-                }
                 if turn.usesActions {
                     for field in ["place", "clothing", "items", "pose"] { state[field] = ["type": "string"] }
                     required.append("state")
@@ -339,7 +340,9 @@ enum AIGemini {
                    let memory = line.memory, memory.count <= 160, AIMemoryNote.eligible(memory) {
                     note = AIMemoryNote(kind: kind, text: memory, affinity: line.affinity ?? 0)
                 }
-                let message = turn.usesActions ? AIStoryText.compose(action: line.action ?? "", dialogue: body) : body
+                let message = turn.usesActions
+                    ? AIStoryText.compose(action: AIStoryClock.immediateAction(line.action ?? ""), dialogue: body)
+                    : body
                 replies.append(AIReply(profile: profile, text: message, note: note, change: line.state))
                 if replies.count == turn.limit { break }
             }
