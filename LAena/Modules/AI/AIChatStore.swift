@@ -32,6 +32,10 @@ final class AIChatStore {
                 archive = try JSONDecoder().decode(AIArchive.self, from: Data(contentsOf: index))
                 archive.identifyLegacyExamples()
                 archive.upgradeStoryStyle()
+                let profiles = archive.profiles
+                for i in archive.rooms.indices where archive.rooms[i].returnPoints == nil {
+                    archive.rooms[i].recoverInvitations(profiles: profiles)
+                }
                 if archive.memory == nil {
                     archive.memory = AIMemoryBook.importing(archive)
                     try save(archive)
@@ -165,6 +169,8 @@ final class AIChatStore {
     }
 
     private func discard(_ id: UUID) {
+        // 복원한 방과 초대 후 방은 기존 첨부 파일을 공유한다.
+        guard !archive.rooms.contains(where: { room in room.messages.contains { $0.photo == id } }) else { return }
         try? FileManager.default.removeItem(at: AITurn.file(id, at: directory))
     }
 
@@ -318,11 +324,17 @@ final class AIChatStore {
             if mode == .roleplay, old.romance != nil, playMode(old) == .romance, old.lastContent != nil {
                 next.memory?.retire(value.id)
                 next.rooms[i].messages.append(
-                    AIMessage(name: "장면 전환", text: "새 멤버와 함께 대화를 시작합니다.", chapter: .transition)
+                    AIMessage(name: "장면 전환", text: AIRoom.memberTransition, chapter: .transition)
                 )
             }
             // 설정을 여는 동안 도착한 메시지도 보존한다.
             updateMembers(in: &next.rooms[i], to: value.members)
+            if let options = old.romance,
+               let invite = next.rooms[i].messages.dropFirst(old.messages.count).first(where: { $0.membership == .invited }) {
+                let active = Set(memory.items.lazy.filter { $0.roomID == old.id && !$0.retired }.map(\.id))
+                let point = AIStoryReturn(invitation: invite.id, room: old, options: options, activeMemories: active)
+                next.rooms[i].returnPoints?.append(point)
+            }
             next.rooms[i].title = value.title
             next.rooms[i].limit = value.limit
             next.rooms[i].search = value.search
@@ -342,6 +354,60 @@ final class AIChatStore {
         if previous?.memoryEnabled != value.memoryEnabled {
             stopReaders(of: value.id)
         } else if changed { stop(value.id) }
+    }
+
+    func restoreStory(_ id: UUID, before invitation: UUID) throws {
+        guard let i = archive.rooms.firstIndex(where: { $0.id == id }),
+              let points = archive.rooms[i].returnPoints,
+              let point = points.first(where: { $0.id == invitation }),
+              let invite = archive.rooms[i].messages.firstIndex(where: { $0.id == invitation && $0.membership == .invited }),
+              point.count <= invite, !point.members.isEmpty else {
+            throw ValidationError("초대 전 대화를 찾을 수 없어요.")
+        }
+        guard point.members.allSatisfy({ profile($0) != nil }) else {
+            throw ValidationError("초대 전 참여자가 삭제되었거나 꺼져 있어요. 기본 캐릭터 관리에서 확인해 주세요.")
+        }
+        var next = archive
+        var saved = next.rooms.remove(at: i)
+        let date = saved.messages[invite].date
+        var restored = saved
+        restored.members = point.members
+        restored.title = point.title
+        restored.romance = point.options
+        if playMode(restored) == .roleplay { restored.romance?.level = .glance }
+        restored.search = point.search
+        restored.limit = point.limit
+        restored.wasGroup = point.wasGroup
+        restored.memoryEnabled = point.memoryEnabled
+        restored.messages = Array(saved.messages.prefix(point.count))
+        for j in restored.messages.indices where point.unread.contains(restored.messages[j].id) {
+            restored.messages[j].read = false
+        }
+        restored.returnPoints = points.filter { $0.count < point.count }
+        restored.updated = Date()
+
+        saved.id = UUID()
+        saved.title = title(saved) + " · 초대 후"
+        saved.wasGroup = true
+        saved.returnPoints = []
+        // 양쪽에서 이후에 생기는 기억이 다시 상대 장면으로 섞이지 않도록 한다.
+        restored.excludedMemoryRooms = (restored.excludedMemoryRooms ?? []).union([saved.id])
+        saved.excludedMemoryRooms = (saved.excludedMemoryRooms ?? []).union([id])
+        var book = memory
+        let sceneStart = restored.messages.last { $0.chapter?.isCut == true }?.date ?? .distantPast
+        for j in book.items.indices where book.items[j].roomID == id {
+            let item = book.items[j]
+            if item.date >= date {
+                book.items[j].roomID = saved.id
+            } else {
+                // 삭제한 기억은 되살리지 않는다. 구버전은 초대 직전 장면의 날짜 범위만 복구한다.
+                book.items[j].retired = !(point.activeMemories?.contains(item.id) ?? (item.date >= sceneStart))
+            }
+        }
+        next.memory = book
+        next.rooms.insert(contentsOf: [restored, saved], at: 0)
+        try save(next)
+        stop(id)
     }
 
     private func stopReaders(of roomID: UUID) {

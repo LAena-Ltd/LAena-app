@@ -50,7 +50,7 @@ struct AIChatRoot: View {
                 }
                 if wide || showRoom {
                     if let selection, let room = store.room(selection) {
-                        AIConversation(room: room, editProfile: { editor = $0 }, editRoom: { roomEditor = $0 },
+                        AIConversation(room: room, editProfile: { editor = $0 }, editRoom: { roomEditor = $0 }, restored: { open(selection) },
                                        settings: { settings = true }, compact: !wide, collapsed: collapsed, back: {
                             if wide { collapsed.toggle() } else { showRoom = false }
                         }).id(selection)

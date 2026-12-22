@@ -84,6 +84,36 @@ struct AIMessage: Identifiable, Codable, Sendable {
     }
 }
 
+/// 대화와 사진은 방에 그대로 두고 초대 직전의 위치와 설정만 보관한다.
+struct AIStoryReturn: Identifiable, Codable, Sendable {
+    let id: UUID  // 이 초대에서 첫 번째 안내 메시지
+    let count: Int
+    let members: [UUID]
+    let title: String
+    let options: AIRomance
+    let search: Bool
+    let limit: Int
+    let wasGroup: Bool?
+    let memoryEnabled: Bool?
+    let activeMemories: Set<UUID>?
+    let unread: Set<UUID>
+
+    init(invitation: UUID, room: AIRoom, options: AIRomance, activeMemories: Set<UUID>?) {
+        id = invitation
+        count = room.messages.count
+        members = room.members
+        title = room.title
+        self.options = options
+        search = room.search
+        limit = room.limit
+        wasGroup = room.wasGroup
+        memoryEnabled = room.memoryEnabled
+        self.activeMemories = activeMemories
+        unread = Set(room.messages.reversed().lazy.filter { $0.membership == nil }
+            .prefix { $0.mine && !$0.read }.map(\.id))
+    }
+}
+
 struct AIRoom: Identifiable, Codable, Sendable {
     var id = UUID()
     var title = ""
@@ -95,6 +125,9 @@ struct AIRoom: Identifiable, Codable, Sendable {
     var romance: AIRomance?
     var wasGroup: Bool?
     var memoryEnabled: Bool?
+    var returnPoints: [AIStoryReturn]? = []
+    var excludedMemoryRooms: Set<UUID>?
+    static let memberTransition = "새 멤버와 함께 대화를 시작합니다."
 
     // 멘션·일시 중지에 따라 발화 가능 인원이 달라져도 방의 대화 방식은 그대로다.
     var isGroup: Bool { members.count > 1 }
@@ -104,6 +137,41 @@ struct AIRoom: Identifiable, Codable, Sendable {
     // 입퇴장 안내는 화면에만 남긴다. 대화 기록의 길이 제한이나 화자 선택에 영향을 주지 않는다.
     func recentContent(_ count: Int, from start: Int = 0) -> [AIMessage] {
         Array(messages[start...].reversed().lazy.filter { $0.membership == nil }.prefix(count).reversed())
+    }
+
+    // 1.7.5 이전 방에는 초대 직전의 설정이 따로 없으므로 확인되는 명단과 현재 설정을 사용한다.
+    mutating func recoverInvitations(profiles: [AIProfile]) {
+        guard returnPoints == nil else { return }
+        returnPoints = []
+        guard let romance else { return }
+        var roster = members
+        for i in messages.indices.reversed() {
+            let item = messages[i]
+            guard let event = item.membership else { continue }
+            let member: UUID
+            if let id = item.memberID {
+                member = id
+            } else {
+                let matches = profiles.filter { $0.name == item.name || "\($0.name) (\($0.mention))" == item.name }
+                guard matches.count == 1 else { break }
+                member = matches[0].id
+            }
+            if event == .left {
+                if !roster.contains(member) { roster.append(member) }
+                continue
+            }
+            roster.removeAll { $0 == member }
+            guard !roster.isEmpty, i > 0, messages[i - 1].membership != .invited else { continue }
+            let previous = messages[i - 1]
+            let cut = previous.chapter == .transition && previous.text == Self.memberTransition
+            var before = self
+            before.members = roster
+            before.messages = Array(messages.prefix(cut ? i - 1 : i))
+            guard before.lastContent != nil else { continue }
+            before.wasGroup = before.isGroup
+            returnPoints?.append(AIStoryReturn(invitation: item.id, room: before, options: romance, activeMemories: nil))
+        }
+        returnPoints?.reverse()
     }
 }
 

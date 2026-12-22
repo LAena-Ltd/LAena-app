@@ -6,6 +6,7 @@ struct AIConversation: View {
     let room: AIRoom
     let editProfile: (AIProfile) -> Void
     let editRoom: (AIRoom) -> Void
+    let restored: () -> Void
     let settings: () -> Void
     let compact: Bool
     let collapsed: Bool
@@ -18,6 +19,7 @@ struct AIConversation: View {
     @State private var photo: Data?
     @State private var viewer: AIPhoto?
     @State private var gallery = false
+    @State private var returning: AIStoryReturn?
     @FocusState private var focused: Bool
 
     private var people: [AIProfile] { store.members(room) }
@@ -30,6 +32,7 @@ struct AIConversation: View {
         if group && room.usesActions { return "단체 스토리 · 나 포함 \(people.count + 1)명" }
         if group { return "단체 채팅 · \(people.count + 1)명 온라인" }
         let handle = people.first?.mention ?? ""
+        if room.romance != nil && store.playMode(room) == .romance { return "\(handle) · 로맨스" }
         return room.usesActions ? "\(handle) · 개인 스토리" : handle
     }
     private var placeholder: String {
@@ -67,6 +70,49 @@ struct AIConversation: View {
         }
         .fullScreenCover(item: $viewer) { AIPhotoViewer(photo: $0) }
         .sheet(isPresented: $gallery) { AIPhotoGrid(room: room) }
+        .alert("초대 직전으로 돌아갈까요?", isPresented: Binding(
+            get: { returning != nil }, set: { if !$0 { returning = nil } }
+        ), presenting: returning) { point in
+            Button("취소", role: .cancel) {}
+            Button("돌아가기") {
+                do {
+                    try store.restoreStory(room.id, before: point.id)
+                    showMembers = false
+                    restored()
+                } catch { store.alert = error.localizedDescription }
+            }
+        } message: { point in
+            let note = point.activeMemories == nil ? "\n구버전 대화라 관계와 수위는 현재 설정을 사용해요." : ""
+            Text("참여 AI · \(previousNames(point))\n초대 직전의 장면을 이어갑니다. 초대 후 대화는 별도 방에 남아요.\(note)")
+        }
+    }
+
+    private func previousNames(_ point: AIStoryReturn) -> String {
+        point.members.map { store.profile($0)?.name ?? "사용할 수 없는 AI" }.joined(separator: ", ")
+    }
+
+    private func returnTitle(_ point: AIStoryReturn) -> String {
+        point.members.allSatisfy { store.profile($0)?.isAdult == true }
+            ? "초대 전 로맨스로 돌아가기" : "초대 전 스토리로 돌아가기"
+    }
+
+    @ViewBuilder private var returnMenu: some View {
+        if let points = room.returnPoints, let latest = points.last {
+            if points.count == 1 {
+                Button(returnTitle(latest), systemImage: "arrow.uturn.backward") { returning = latest }
+            } else {
+                Menu("초대 전으로 돌아가기", systemImage: "arrow.uturn.backward") {
+                    ForEach(points.reversed()) { point in
+                        Button { returning = point } label: {
+                            Text("\(returnTitle(point)) · \(previousNames(point))")
+                            if let invite = room.messages.first(where: { $0.id == point.id }) {
+                                Text(invite.date, format: .dateTime.month().day().hour().minute())
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private var header: some View {
@@ -101,6 +147,7 @@ struct AIConversation: View {
                 withAnimation(.easeInOut(duration: 0.2)) { showMembers.toggle() }
             }
             Menu {
+                returnMenu
                 Section("참여자 프로필") {
                     ForEach(people) { p in
                         Button("\(p.name)  \(p.mention)", systemImage: "person.crop.circle") { editProfile(p) }
@@ -262,9 +309,9 @@ struct AIConversation: View {
             Calendar.current.isDate(previous.date, inSameDayAs: now.date)
     }
 
-    private func membershipNotice(_ message: AIMessage) -> some View {
+    @ViewBuilder private func membershipNotice(_ message: AIMessage) -> some View {
         let invited = message.membership == .invited
-        return HStack(spacing: 7) {
+        HStack(spacing: 7) {
             Image(systemName: invited ? "person.badge.plus" : "rectangle.portrait.and.arrow.right")
                 .foregroundStyle(invited ? AIChatStyle.author : Color.secondary)
                 .accessibilityHidden(true)
@@ -274,6 +321,10 @@ struct AIConversation: View {
         .padding(.horizontal, 12).padding(.vertical, 6)
         .background(AIChatStyle.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 14))
         .frame(maxWidth: .infinity).padding(.top, 12)
+        if invited, let point = room.returnPoints?.first(where: { $0.id == message.id }) {
+            Button(returnTitle(point), systemImage: "arrow.uturn.backward") { returning = point }
+                .font(.footnote.weight(.medium)).padding(.vertical, 9)
+        }
     }
 
     private var beginning: some View {

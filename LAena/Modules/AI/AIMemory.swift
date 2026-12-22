@@ -57,7 +57,7 @@ struct AIMemoryNote: Sendable {
 struct AIMemory: Identifiable, Codable, Sendable {
     var id = UUID()
     let owner: UUID
-    let roomID: UUID
+    var roomID: UUID
     let witnesses: Set<UUID>
     let date: Date
     var kind: AIMemoryKind
@@ -192,7 +192,7 @@ struct AIMemoryBook: Codable, Sendable {
         result.paused = Set(turn.members.map(\.id)).subtracting(active)
         guard !active.isEmpty else { return result }
         let audience = Set(room.members)
-        let sources = Set(rooms.filter { $0.memoryEnabled != false }.map(\.id))
+        let sources = Set(rooms.filter { $0.memoryEnabled != false }.map(\.id)).subtracting(room.excludedMemoryRooms ?? [])
         let topics = Self.keywords(String((turn.messages.last?.text ?? "").prefix(500)))
         let pending = turn.messages.reversed().prefix { $0.mine && !$0.read }
         let candidates = turn.speakers.filter { active.contains($0.id) }

@@ -123,6 +123,7 @@ struct AIChatTests {
         try await romance()
         try storyActions()
         try groupStory()
+        try await restoreRomance()
         try await freeChat()
         try builtInManagement()
         try await longTermMemory()
@@ -387,6 +388,91 @@ struct AIChatTests {
         let single = restored.room(personal.id)!
         precondition(!single.isGroup && single.usesActions)
         print("PASS 개인에서 단체 스토리 전환 / 합류 시점 / 행동 교대·호명·인원 제한 / 장면 전환 / 기존 온라인 방 보존")
+    }
+
+    @MainActor
+    private static func restoreRomance() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let mock = MockChat()
+        let store = AIChatStore(directory: base, readKey: { "mock" }, transport: { turn, _ in try await mock.reply(turn) })
+        let first = store.profiles[0], second = store.profiles[1]
+        let extra = try store.addCharacter(AICharacter.all.first { $0.id == "kana" }!)
+        let options = AIRomance(level: .kiss, relationship: "오래된 연인", scene: "비 오는 역", role: "여행자")
+        let photo = UUID(), file = AITurn.file(photo, at: base)
+        try Data([1,2,3]).write(to: file)
+        var draft = AIRoom(title: "원래 이야기", members: [first.id], search: false, limit: 2,
+                           messages: [AIMessage(name: "나", text: "둘이 보던 사진", photo: photo, read: true)], romance: options)
+        let id = draft.id
+        try store.storeRoom(draft)
+        precondition(store.send("나는 장미차를 좋아해", photo: nil, to: id))
+        try await Task.sleep(for: .milliseconds(1150))
+        let origin = store.room(id)!
+        precondition(origin.messages.count == 3 && store.memory.items.count == 1)
+        draft.members.append(extra.id)
+        draft.title = "단체 연습"
+        draft.romance?.relationship = "동료"
+        draft.search = true
+        try store.storeRoom(draft)
+        let group = store.room(id)!
+        let point = group.returnPoints!.first!
+        precondition(point.count == 3 && store.playMode(group) == .roleplay && group.romance?.level == .glance)
+        precondition(group.lastContent?.chapter == .transition && store.memory.items[0].retired)
+        precondition(store.send("보라색 모자를 좋아해", photo: nil, to: id))
+        try await Task.sleep(for: .milliseconds(1150))
+        let current = store.room(id)!
+        precondition(store.memory.items.count == 3 && current.messages.count == 7)
+        let reload = AIChatStore(directory: base, readKey: { "mock" }, transport: { turn, _ in try await mock.reply(turn) })
+        precondition(reload.send("취소", photo: nil, to: id))
+        try reload.restoreStory(id, before: point.id)
+        let restored = reload.room(id)!
+        let copy = reload.rooms.first { $0.excludedMemoryRooms?.contains(id) == true }!
+        precondition(reload.typing[id] == nil && restored.members == [first.id] && reload.playMode(restored) == .romance)
+        precondition(restored.title == origin.title && restored.romance == options && !restored.search && restored.limit == 2)
+        precondition(restored.messages.map(\.id) == origin.messages.map(\.id) && !reload.canResume(restored))
+        precondition(copy.title.contains("초대 후") && copy.members == group.members && copy.messages.count == 8)
+        precondition(reload.playMode(copy) == .roleplay && reload.makeTurn(copy).messages.first?.chapter == .transition)
+        precondition(reload.memory.items.filter { $0.roomID == id && !$0.retired }.count == 1)
+        precondition(reload.memory.items.filter { $0.roomID == copy.id }.count == 2)
+        var next = restored
+        next.messages.append(AIMessage(name: "나", text: "계속해 볼까?"))
+        let turn = reload.makeTurn(next)
+        let request = try AIGemini.makeRequest(turn, key: "mock")
+        let body = String(decoding: request.httpBody!, as: UTF8.self)
+        precondition(!turn.afterCut && !turn.isGroup && body.contains("장미차") && body.contains("비 오는 역"))
+        precondition(!body.contains("보라색") && !body.contains(extra.name) && body.contains("inlineData"))
+        precondition(turn.memory.recalls[first.id]?.facts.count == 1)
+        do { try reload.restoreStory(id, before: point.id); fatalError() } catch is AIChatStore.ValidationError {}
+        let persisted = AIChatStore(directory: base, readKey: { nil })
+        precondition(persisted.room(id)?.romance == options && persisted.room(copy.id)?.messages.count == 8)
+        persisted.removeRoom(copy.id)
+        precondition(FileManager.default.fileExists(atPath: file.path))
+        persisted.removeRoom(id)
+        precondition(!FileManager.default.fileExists(atPath: file.path))
+
+        var legacy = current
+        legacy.returnPoints = nil
+        let data = AIArchive(profiles: store.profiles, rooms: [legacy], memory: store.memory)
+        try JSONEncoder().encode(data).write(to: base.appending(path: "conversations.json"))
+        let older = AIChatStore(directory: base, readKey: { nil })
+        let inferred = older.room(id)!.returnPoints!.first!
+        precondition(inferred.activeMemories == nil && inferred.members == [first.id] && inferred.count == origin.messages.count)
+        try older.restoreStory(id, before: inferred.id)
+        precondition(older.playMode(older.room(id)!) == .romance && !older.makeTurn(older.room(id)!).afterCut)
+
+        var chain = AIRoom(members: [first.id], messages: [AIMessage(name: "나", text: "두 사람의 대화")], romance: options)
+        try older.storeRoom(chain)
+        chain.members.append(second.id)
+        try older.storeRoom(chain)
+        chain.members.append(extra.id)
+        try older.storeRoom(chain)
+        let steps = older.room(chain.id)!.returnPoints!
+        precondition(steps.count == 2)
+        try older.restoreStory(chain.id, before: steps[1].id)
+        precondition(older.room(chain.id)!.members == [first.id, second.id] && older.room(chain.id)!.returnPoints?.count == 1)
+        try older.restoreStory(chain.id, before: steps[0].id)
+        precondition(older.room(chain.id)!.members == [first.id] && older.room(chain.id)!.messages.count == 1)
+        print("PASS 초대 전 로맨스 복원 / 설정·기억·사진 보존 / 초대 후 대화 분리 / 재실행·구버전·복수 초대")
     }
 
     @MainActor
