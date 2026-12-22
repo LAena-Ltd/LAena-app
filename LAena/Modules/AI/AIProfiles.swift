@@ -165,6 +165,15 @@ struct AIProfileEditor: View {
                     }
                 } header: { Text("페르소나") }
                 Section {
+                    Picker("답변 길이", selection: Binding(get: { value.replyLength ?? .normal }, set: { value.replyLength = $0 })) {
+                        ForEach(AIReplyLength.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("적극성", selection: Binding(get: { value.initiative ?? .normal }, set: { value.initiative = $0 })) {
+                        ForEach(AIInitiative.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                } header: { Text("대화 스타일") }
+                footer: { Text("적극적인 AI는 새 화제를 자주 제안하고 단체방 선톡에 더 자주 참여해요. 선톡은 방마다 따로 켤 수 있어요.") }
+                Section {
                     TextField("예를 들어 내 취미, 함께 정한 약속이나 세계관", text: $value.knowledge, axis: .vertical)
                         .lineLimit(3...10)
                 } header: {
@@ -280,6 +289,7 @@ struct AIRoomEditor: View {
                 Section {
                     TextField("채팅방 이름 (선택)", text: $value.title)
                 }
+                AIContactSection(interval: Binding(get: { value.contact ?? .off }, set: { value.contact = $0 }))
                 if value.isGroup {
                     Section {
                         Picker("대화 방식", selection: groupStyle) {

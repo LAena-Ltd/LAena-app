@@ -4,6 +4,7 @@ import SwiftUI
 /// iPad에서는 위쪽 탭 막대(사이드바로 펼칠 수 있음), iPhone에서는 아래쪽 탭 막대로 보입니다.
 struct LAenaRootView: View {
     @Environment(LAenaRouter.self) private var router
+    @Environment(AIChatStore.self) private var chats
     @Environment(DiscordAltClient.self) private var discordAlt
     @Environment(GalleryLock.self) private var galleryLock
     @Environment(\.scenePhase) private var scenePhase
@@ -18,6 +19,13 @@ struct LAenaRootView: View {
                 .allowsHitTesting(router.tab != .ai)
                 .accessibilityHidden(router.tab == .ai)
             if router.tab == .ai { AIChatRoot() }
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                _ = chats.checkContact()
+                do { try await Task.sleep(for: .seconds(45)) } catch { return }
+            }
         }
         .onChange(of: discordAlt.requestedChannel) { _, id in
             // 디스코드 알림을 누르면 Discord Alt 탭으로

@@ -7,6 +7,7 @@ struct AIConversation: View {
     let editProfile: (AIProfile) -> Void
     let editRoom: (AIRoom) -> Void
     let restored: () -> Void
+    let open: (UUID) -> Void
     let settings: () -> Void
     let compact: Bool
     let collapsed: Bool
@@ -20,6 +21,9 @@ struct AIConversation: View {
     @State private var viewer: AIPhoto?
     @State private var gallery = false
     @State private var returning: AIStoryReturn?
+    @State private var showSaves = false
+    @State private var saveThrough: UUID?
+    @State private var showWorld = false
     @FocusState private var focused: Bool
 
     private var people: [AIProfile] { store.members(room) }
@@ -47,6 +51,9 @@ struct AIConversation: View {
             VStack(spacing: 0) {
                 header
                 Divider()
+                if room.usesActions || group {
+                    AIWorldBar(room: room) { showWorld = true }
+                }
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
                         if room.lastContent == nil { introduction } else { history }
@@ -70,6 +77,12 @@ struct AIConversation: View {
         }
         .fullScreenCover(item: $viewer) { AIPhotoViewer(photo: $0) }
         .sheet(isPresented: $gallery) { AIPhotoGrid(room: room) }
+        .sheet(isPresented: $showSaves, onDismiss: { saveThrough = nil }) {
+            AIChatSaves(roomID: room.id, through: saveThrough, open: open)
+        }
+        .sheet(isPresented: $showWorld) {
+            AIWorldEditor(room: room, people: people)
+        }
         .alert("초대 직전으로 돌아갈까요?", isPresented: Binding(
             get: { returning != nil }, set: { if !$0 { returning = nil } }
         ), presenting: returning) { point in
@@ -137,6 +150,9 @@ struct AIConversation: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
             Spacer(minLength: 2)
+            if !compact {
+                AIIconButton("저장 및 불러오기", (room.saves ?? []).isEmpty ? "bookmark" : "bookmark.fill") { showSaves = true }
+            }
             if let romance = room.romance {
                 AIRomanceMenu(room: room, options: romance) { editRoom(room) }.frame(minWidth: 44, minHeight: 42)
             }
@@ -148,6 +164,13 @@ struct AIConversation: View {
             }
             Menu {
                 returnMenu
+                Section {
+                    Button("저장 및 불러오기", systemImage: "bookmark") { showSaves = true }
+                    if room.usesActions || group {
+                        Button(room.usesActions ? "장면과 관계" : "캐릭터 관계", systemImage: "point.3.connected.trianglepath.dotted") { showWorld = true }
+                    }
+                    Button("선톡 설정", systemImage: "bell.badge") { editRoom(room) }
+                }
                 Section("참여자 프로필") {
                     ForEach(people) { p in
                         Button("\(p.name)  \(p.mention)", systemImage: "person.crop.circle") { editProfile(p) }
@@ -364,6 +387,13 @@ struct AIConversation: View {
                              romance: room.romance != nil, grouped: grouped(i),
                              openPhoto: { viewer = AIPhoto(id: $0) }, edit: editProfile)
                     .contextMenu {
+                        Button("이 시점 저장", systemImage: "bookmark") {
+                            saveThrough = message.id
+                            showSaves = true
+                        }
+                        if message.id == room.messages.last?.id && room.allowReroll {
+                            Button("다른 답변 받기", systemImage: "arrow.triangle.2.circlepath") { store.reroll(room.id) }
+                        }
                         if !message.text.isEmpty {
                             Button("복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
                             Menu("AI의 기억에 추가", systemImage: "bookmark") {
@@ -378,6 +408,10 @@ struct AIConversation: View {
                             }
                         }
                     }
+            }
+            if i == room.messages.count - 1 && room.allowReroll && store.typing[room.id] == nil,
+               let author = message.author, store.profile(author) != nil {
+                AIRerollControls(room: room).padding(.leading, 53)
             }
             if message.chapter == .opening, !group, room.messages.count == 1, let story {
                 VStack(spacing: 8) {
@@ -407,6 +441,9 @@ struct AIConversation: View {
             .defaultScrollAnchor(.bottom)
             .onChange(of: room.messages.last?.id) {
                 withAnimation(.easeOut(duration: 0.22)) { scroll.scrollTo("end", anchor: .bottom) }
+            }
+            .onChange(of: room.choices?.selected) {
+                scroll.scrollTo("end", anchor: .bottom)
             }
             .onChange(of: focused) {
                 if focused { scroll.scrollTo("end", anchor: .bottom) }
@@ -560,6 +597,9 @@ private struct AIMessageRow: View {
                                 .accessibilityLabel("AI")
                         }
                         Text(message.date, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(.secondary)
+                        if message.proactive == true {
+                            Text("선톡").font(.caption.bold()).foregroundStyle(AIChatStyle.author)
+                        }
                         if message.mine { receipt }
                     }
                 }

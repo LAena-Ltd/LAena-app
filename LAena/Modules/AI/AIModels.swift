@@ -17,6 +17,8 @@ struct AIProfile: Identifiable, Codable, Sendable {
 
     var useSymbol: Bool?
     var exampleID: String?
+    var replyLength: AIReplyLength?
+    var initiative: AIInitiative?
 
     var builtInKey: String? {
         if let characterID { return "anime." + characterID }
@@ -75,6 +77,9 @@ struct AIMessage: Identifiable, Codable, Sendable {
     var chapter: AIChapter?
     var membership: Membership?
     var memberID: UUID?
+    var proactive: Bool?
+    var worldAfter: AIWorld?
+    var replyMemoryIDs: Set<UUID>?
     var mine: Bool { author == nil && chapter == nil && membership == nil }
     var preview: String { photo == nil ? text : (text.isEmpty ? "사진" : "사진 · \(text)") }
 
@@ -97,6 +102,8 @@ struct AIStoryReturn: Identifiable, Codable, Sendable {
     let memoryEnabled: Bool?
     let activeMemories: Set<UUID>?
     let unread: Set<UUID>
+    let world: AIWorld?
+    let inheritedMemories: Set<UUID>?
 
     init(invitation: UUID, room: AIRoom, options: AIRomance, activeMemories: Set<UUID>?) {
         id = invitation
@@ -109,6 +116,8 @@ struct AIStoryReturn: Identifiable, Codable, Sendable {
         wasGroup = room.wasGroup
         memoryEnabled = room.memoryEnabled
         self.activeMemories = activeMemories
+        world = room.world
+        inheritedMemories = room.inheritedMemories
         unread = Set(room.messages.reversed().lazy.filter { $0.membership == nil }
             .prefix { $0.mine && !$0.read }.map(\.id))
     }
@@ -127,6 +136,13 @@ struct AIRoom: Identifiable, Codable, Sendable {
     var memoryEnabled: Bool?
     var returnPoints: [AIStoryReturn]? = []
     var excludedMemoryRooms: Set<UUID>?
+    var inheritedMemories: Set<UUID>?
+    var world: AIWorld?
+    var choices: AIAnswerChoices?
+    var saves: [AIChatSave]?
+    var contact: AIContactInterval?
+    var contactEnabledAt: Date?
+    var contactAttempt: Date?
     static let memberTransition = "새 멤버와 함께 대화를 시작합니다."
 
     // 멘션·일시 중지에 따라 발화 가능 인원이 달라져도 방의 대화 방식은 그대로다.
@@ -182,6 +198,7 @@ struct AIArchive: Codable {
     var deletedBuiltIns: Set<String>?
     var memory: AIMemoryBook?
     var storyStyleVersion: Int? = 2
+    var contactHistory: [Date]?
 
     mutating func upgradeStoryStyle() {
         guard (storyStyleVersion ?? 0) < 2 else { return }
@@ -232,7 +249,10 @@ struct AITurn: Sendable {
     let isGroup: Bool
     let usesActions: Bool
     private(set) var joinedAfter: [UUID: [String]] = [:]
-    var structuredReply: Bool { speakers.count > 1 || memory.collecting || usesActions }
+    var structuredReply: Bool { speakers.count > 1 || memory.collecting || usesActions || isGroup }
+    let world: AIWorld
+    var proactive = false
+    var alternativeTo: String?
     let playMode: AIPlayMode
     let afterCut: Bool
     let user: String
@@ -240,7 +260,8 @@ struct AITurn: Sendable {
     let directory: URL
     var memory = AIMemoryContext()
 
-    init(room: AIRoom, members: [AIProfile], user: String, model: String, directory: URL, continuing: Bool, playMode: AIPlayMode? = nil) {
+    init(room: AIRoom, members: [AIProfile], user: String, model: String, directory: URL, continuing: Bool, playMode: AIPlayMode? = nil, forced: UUID? = nil) {
+        world = room.state
         self.members = members
         self.user = user
         self.model = model
@@ -279,7 +300,9 @@ struct AITurn: Sendable {
             !$0.isLetter && !$0.isNumber && $0 != "@" && $0 != "_"
         }.map(String.init))
         let addressed = continuing ? [] : members.filter { tokens.contains($0.mention.lowercased()) }
-        if continuing, let last = messages.last?.author {
+        if let forced {
+            speakers = members.filter { $0.id == forced }
+        } else if continuing, let last = messages.last?.author {
             // '이어가기'는 직전 화자가 아닌 다른 멤버에게만 넘긴다.
             speakers = members.filter { $0.id != last }
         } else {
@@ -297,6 +320,7 @@ struct AIReply: Sendable {
     let profile: AIProfile
     let text: String
     var note: AIMemoryNote?
+    var change: AIWorldChange?
 }
 
 struct AIResponse: Sendable {

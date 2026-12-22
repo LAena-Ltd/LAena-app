@@ -124,6 +124,8 @@ struct AIChatTests {
         try storyActions()
         try groupStory()
         try await restoreRomance()
+        try await storyFeatures()
+        try await contactRules()
         try await freeChat()
         try builtInManagement()
         try await longTermMemory()
@@ -473,6 +475,115 @@ struct AIChatTests {
         try older.restoreStory(chain.id, before: steps[0].id)
         precondition(older.room(chain.id)!.members == [first.id] && older.room(chain.id)!.messages.count == 1)
         print("PASS 초대 전 로맨스 복원 / 설정·기억·사진 보존 / 초대 후 대화 분리 / 재실행·구버전·복수 초대")
+    }
+
+    @MainActor
+    private static func storyFeatures() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = AIChatStore(directory: folder, readKey: { "fake" }) { turn, _ in
+            let new = turn.alternativeTo != nil
+            let lines = new
+                ? #"[{"speaker":"haru","text":"강으로 갈래?","action":"지도를 접는다.","state":{"place":"강변","items":"지도","target":"luka","feeling":"경쟁","reason":"먼저 도착하겠다고 했다.","delta":-20},"kind":"event","memory":"하루가 강에 가자고 함"}]"#
+                : #"[{"speaker":"haru","text":"기차 탈까?","action":"표를 꺼낸다.","state":{"time":"저녁","place":"기차역","clothing":"회색 코트","items":"승차권","pose":"플랫폼에 서 있다","target":"luka","feeling":"신뢰","reason":"루카가 길을 찾았다.","delta":8},"kind":"event","memory":"하루가 기차를 타자고 함"}]"#
+            return try AIGemini.parse(payload(lines), status: 200, turn: turn)
+        }
+        var a = app.profiles[0]
+        let b = app.profiles[1]
+        a.replyLength = .long
+        a.initiative = .active
+        try app.storeProfile(a, photo: nil)
+        let r = AIRoom(members: [a.id,b.id], search: false, romance: AIRomance())
+        try app.storeRoom(r)
+        let id = r.id
+        precondition(app.send("@haru 다음에 어디로 갈까?", photo: nil, to: id))
+        try await Task.sleep(for: .milliseconds(1480))
+        let first = app.room(id)!
+        precondition(first.state.place == "기차역" && first.state.actors[a.id]?.items == "승차권")
+        precondition(first.state.bond(from: a.id, to: b.id).affinity == 55 && first.state.bond(from: b.id, to: a.id).affinity == 50)
+        let web = try AIGemini.makeRequest(app.makeTurn(first), key: "fake")
+        let raw = String(decoding: web.httpBody!, as: UTF8.self)
+        precondition(raw.contains("기차역") && raw.contains("회색 코트") && raw.contains("루카가 길을 찾았다") && !raw.contains(a.id.uuidString))
+        let style = app.makeTurn(AIRoom(members: [a.id]))
+        let detail = String(decoding: try AIGemini.makeRequest(style, key: "fake").httpBody!, as: UTF8.self)
+        precondition(detail.contains(AIReplyLength.long.prompt) && detail.contains(AIInitiative.active.prompt))
+        precondition(app.memory.items.count == 2)
+        let point = try app.savePoint(in: id, name: "기차")
+        app.reroll(id)
+        try await Task.sleep(for: .milliseconds(800))
+        let rolled = app.room(id)!
+        precondition(rolled.choices?.versions.count == 2 && rolled.messages.count == first.messages.count)
+        precondition(rolled.state.place == "강변" && rolled.state.actors[a.id]?.items == "지도")
+        precondition(rolled.state.bond(from: a.id, to: b.id).affinity == 45)
+        let active = app.memory.items.filter { !$0.retired }
+        precondition(active.count == 2 && active.allSatisfy { $0.text.contains("강") })
+        let loaded = try app.loadPoint(point, from: id)
+        let branch = app.room(loaded)!
+        precondition(branch.state == first.state && branch.lastContent?.text == first.lastContent?.text)
+        precondition(branch.contact == .off && branch.saves == nil && branch.choices == nil)
+        let branchTurn = app.makeTurn(branch)
+        precondition(branchTurn.memory.recalls[b.id]?.facts.contains { $0.text.contains("기차") } == true)
+        precondition(branchTurn.memory.recalls[b.id]?.facts.contains { $0.text.contains("강") } != true)
+        app.reroll(loaded)
+        try await Task.sleep(for: .milliseconds(800))
+        let branchRoll = app.makeTurn(app.room(loaded)!)
+        precondition(branchRoll.world == rolled.state)
+        precondition(branchRoll.memory.recalls[b.id]?.facts.contains { $0.text.contains("기차") } != true)
+        precondition(branchRoll.memory.recalls[b.id]?.facts.contains { $0.text.contains("강") } == true)
+        try app.selectAnswer(0, in: loaded)
+        precondition(app.room(loaded)?.state == first.state && app.room(id)?.state == rolled.state)
+        try app.selectAnswer(0, in: id)
+        precondition(app.room(id)?.state == first.state && app.memory.items.count == 2)
+        try app.selectAnswer(1, in: id)
+        app.reroll(id)
+        app.stop(id)
+        precondition(app.room(id)?.choices?.selected == 1 && app.room(id)?.state == rolled.state)
+        let reloaded = AIChatStore(directory: folder, readKey: { nil })
+        precondition(reloaded.room(id)?.choices?.selected == 1 && reloaded.room(loaded)?.state == first.state)
+        let earlier = try reloaded.savePoint(in: id, name: "내 질문", through: first.messages.first(where: { $0.mine })!.id)
+        let fromQuestion = try reloaded.loadPoint(earlier, from: id)
+        precondition(reloaded.room(fromQuestion)?.lastContent?.read == false && reloaded.room(fromQuestion)?.state.place == "")
+        try reloaded.removePoint(point, from: id)
+        precondition(reloaded.room(id)?.saves?.count == 1 && reloaded.room(loaded) != nil)
+        let savedTurn = reloaded.makeTurn(reloaded.room(loaded)!)
+        precondition(savedTurn.memory.recalls[b.id]?.facts.contains { $0.text.contains("기차") } == true)
+        reloaded.nextScene(id, description: "다음 날")
+        precondition(reloaded.room(id)!.state.place.isEmpty && reloaded.room(id)!.state.bonds.count == 1)
+        print("PASS 장면 자동 갱신 / 방향별 관계 / 길이·적극성 / 리롤·후보 전환 / 저장 분기와 기억 격리")
+    }
+
+    @MainActor
+    private static func contactRules() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let mock = MockChat()
+        let app = AIChatStore(directory: folder, readKey: { "mock" }, transport: { turn, _ in try await mock.reply(turn) })
+        let now = Calendar.current.startOfDay(for: Date()).addingTimeInterval(86400 + 12 * 3600)
+        let person = app.profiles.first!
+        let messages = [AIMessage(name: "나", text: "잘 지내?", read: true),
+                        AIMessage(author: person.id, name: person.name, text: "응!")]
+        var r = AIRoom(members: [person.id], messages: messages)
+        try app.storeRoom(r)
+        precondition(app.checkContact(now: now) == nil)
+        r.contact = .quick
+        try app.storeRoom(r)
+        precondition(app.checkContact(now: now.addingTimeInterval(-10 * 3600)) == nil)
+        precondition(app.checkContact(now: now) == r.id && app.checkContact(now: now) == nil)
+        try await Task.sleep(for: .milliseconds(1200))
+        let calls = await mock.turns
+        precondition(calls.count == 1 && calls.first?.proactive == true && calls.first?.speakers.count == 1)
+        let text = String(decoding: try AIGemini.makeRequest(calls[0], key: "mock").httpBody!, as: UTF8.self)
+        precondition(text.contains("먼저 연락해") && app.room(r.id)?.messages.last?.proactive == true)
+        let again = AIChatStore(directory: folder, readKey: { "fake" }, transport: { turn, _ in try await mock.reply(turn) })
+        precondition(again.checkContact(now: now.addingTimeInterval(600)) == nil)
+        for index in 1...3 {
+            let next = AIRoom(members: [person.id], messages: messages, contact: .quick)
+            try again.storeRoom(next)
+            let contacted = again.checkContact(now: now.addingTimeInterval(Double(600 * index)))
+            precondition((contacted != nil) == (index < 3))
+            if let contacted { again.stop(contacted) }
+        }
+        print("PASS 선톡 선택·야간 제외 / 한 번 발송 / 재실행·하루 한도 / 자문자답 방지")
     }
 
     @MainActor

@@ -86,6 +86,10 @@ final class AIChatStore {
         var next = archive
         var book = memory
         try update(&book)
+        for i in next.rooms.indices where owner.map(next.rooms[i].members.contains) ?? true {
+            // 편집하거나 삭제한 기억이 이전 답변 선택으로 다시 생기지 않도록 한다.
+            next.rooms[i].choices = nil
+        }
         next.memory = book
         try save(next)
         // 이전 설정으로 보낸 요청의 응답이 삭제한 기억을 다시 만들지 않도록 한다.
@@ -141,7 +145,7 @@ final class AIChatStore {
                 affected.append(next.rooms[i].id)
                 let remaining = next.rooms[i].members.filter { $0 != person.id }
                 if remaining.isEmpty {
-                    files += next.rooms.remove(at: i).messages.compactMap(\.photo)
+                    files += next.rooms.remove(at: i).attachedPhotos
                 } else {
                     updateMembers(in: &next.rooms[i], to: remaining)
                 }
@@ -170,7 +174,7 @@ final class AIChatStore {
 
     private func discard(_ id: UUID) {
         // 복원한 방과 초대 후 방은 기존 첨부 파일을 공유한다.
-        guard !archive.rooms.contains(where: { room in room.messages.contains { $0.photo == id } }) else { return }
+        guard !archive.rooms.contains(where: { $0.attachedPhotos.contains(id) }) else { return }
         try? FileManager.default.removeItem(at: AITurn.file(id, at: directory))
     }
 
@@ -291,6 +295,8 @@ final class AIChatStore {
         room.members = ids
         let before = Set(previous), after = Set(ids)
         guard before != after else { return }
+        room.choices = nil
+        room.world?.keep(ids)
         // 삭제 직전의 이름도 남기고, 같은 이름의 계정은 핸들로 구분한다.
         let participants = archive.profiles.filter { before.contains($0.id) || after.contains($0.id) }
         func notice(_ id: UUID, _ kind: AIMessage.Membership) -> AIMessage? {
@@ -323,6 +329,8 @@ final class AIChatStore {
             let old = next.rooms[i]
             if mode == .roleplay, old.romance != nil, playMode(old) == .romance, old.lastContent != nil {
                 next.memory?.retire(value.id)
+                next.rooms[i].world = nil
+                if old.inheritedMemories != nil { next.rooms[i].inheritedMemories = [] }
                 next.rooms[i].messages.append(
                     AIMessage(name: "장면 전환", text: AIRoom.memberTransition, chapter: .transition)
                 )
@@ -340,7 +348,16 @@ final class AIChatStore {
             next.rooms[i].search = value.search
             next.rooms[i].memoryEnabled = value.memoryEnabled
             next.rooms[i].romance = value.romance
+            next.rooms[i].contact = value.contact
+            if old.contact != value.contact {
+                next.rooms[i].contactEnabledAt = Date()
+            }
+            if old.romance != value.romance || old.memoryEnabled != value.memoryEnabled {
+                next.rooms[i].choices = nil
+                if old.usesActions != value.usesActions { next.rooms[i].world?.resetScene() }
+            }
         } else {
+            if let interval = value.contact, interval != .off { value.contactEnabledAt = Date() }
             if value.isGroup && value.messages.isEmpty {
                 let invited = value.members
                 value.members = []
@@ -349,7 +366,7 @@ final class AIChatStore {
             next.rooms.insert(value, at: 0)
         }
         let changed = previous?.members != value.members || previous?.romance != value.romance ||
-            previous?.limit != value.limit || previous?.search != value.search
+            previous?.limit != value.limit || previous?.search != value.search || previous?.contact != value.contact
         try save(next)
         if previous?.memoryEnabled != value.memoryEnabled {
             stopReaders(of: value.id)
@@ -379,6 +396,13 @@ final class AIChatStore {
         restored.limit = point.limit
         restored.wasGroup = point.wasGroup
         restored.memoryEnabled = point.memoryEnabled
+        restored.world = point.world
+        restored.inheritedMemories = point.inheritedMemories
+        restored.choices = nil
+        restored.contact = .off
+        saved.contact = .off
+        saved.choices = nil
+        saved.saves = nil
         restored.messages = Array(saved.messages.prefix(point.count))
         for j in restored.messages.indices where point.unread.contains(restored.messages[j].id) {
             restored.messages[j].read = false
@@ -417,7 +441,7 @@ final class AIChatStore {
 
     func removeRoom(_ id: UUID) {
         var next = archive
-        let photos = room(id)?.messages.compactMap(\.photo) ?? []
+        let photos = room(id)?.attachedPhotos ?? []
         stopReaders(of: id)
         next.rooms.removeAll { $0.id == id }
         next.memory?.items.removeAll { $0.roomID == id }
@@ -428,14 +452,35 @@ final class AIChatStore {
         } catch { alert = error.localizedDescription }
     }
 
-    private func append(_ message: AIMessage, to id: UUID, turn: AITurn? = nil, note: AIMemoryNote? = nil,
+    private func append(_ message: AIMessage, to id: UUID, turn: AITurn? = nil, reply: AIReply? = nil,
                         first: Bool = false) throws {
         var next = archive
         guard let i = next.rooms.firstIndex(where: { $0.id == id }) else { throw CancellationError() }
         var updated = next.rooms.remove(at: i)
-        if message.chapter?.isCut == true { next.memory?.retire(id) }
-        if let turn, let author = message.author {
-            next.memory?.record(turn, in: updated, author: author, note: note, first: first, date: message.date)
+        var message = message
+        updated.choices = nil
+        if message.mine { updated.contactAttempt = nil }
+        if message.chapter?.isCut == true {
+            next.memory?.retire(id)
+            if updated.inheritedMemories != nil { updated.inheritedMemories = [] }
+            updated.world?.resetScene()
+        }
+        message.worldAfter = updated.world
+        if let turn, let author = message.author, let reply {
+            let before = updated.state
+            var world = before
+            world.apply(reply.change, by: author, turn: turn)
+            if turn.usesActions || turn.isGroup {
+                updated.world = world
+                message.worldAfter = world
+            }
+            let existing = Set(memory.items.map(\.id))
+            next.memory?.record(turn, in: updated, author: author, note: reply.note, first: first, date: message.date)
+            let fresh = next.memory?.items.filter { !existing.contains($0.id) } ?? []
+            message.replyMemoryIDs = Set(fresh.map(\.id))
+            let pending = Set(turn.messages.reversed().prefix { $0.mine && !$0.read }.map(\.id))
+            let selected = AIAnswerVersion(text: message.text, references: message.references, world: world, memories: fresh)
+            updated.choices = AIAnswerChoices(messageID: message.id, before: before, unread: first ? pending : [], versions: [selected])
         }
         if message.author != nil {
             // Gemini가 해당 맥락을 받고 실제로 답한 뒤에만 읽음으로 바꾼다.
@@ -494,18 +539,18 @@ final class AIChatStore {
         failures[id] = nil
     }
 
-    func makeTurn(_ room: AIRoom) -> AITurn {
+    func makeTurn(_ room: AIRoom, forced: UUID? = nil, book: AIMemoryBook? = nil) -> AITurn {
         let model = defaults.string(forKey: "ai.model") ?? "gemini-3.8-flash"
         var turn = AITurn(room: room, members: members(room), user: username, model: model,
-                          directory: directory, continuing: room.lastContent?.mine == false, playMode: playMode(room))
-        turn.memory = memory.context(for: turn, room: room, rooms: archive.rooms)
+                          directory: directory, continuing: room.lastContent?.mine == false, playMode: playMode(room), forced: forced)
+        turn.memory = (book ?? memory).context(for: turn, room: room, rooms: archive.rooms)
         return turn
     }
 
-    private func start(_ id: UUID, key: String) {
+    private func start(_ id: UUID, key: String, custom: AITurn? = nil) {
         stop(id)
         guard let room = room(id) else { return }
-        let turn = makeTurn(room)
+        let turn = custom ?? makeTurn(room)
         guard let first = turn.speakers.first else { return }
         typing[id] = turn.speakers.count == 1 ? first.name : "참여자"
         // 새 입력은 이전 작업을 취소한다. 취소된 작업이 나중에 돌려주는 응답과 오류도 무시한다.
@@ -524,15 +569,19 @@ final class AIChatStore {
                 let replies = response.replies.filter { remaining.remove($0.profile.id) != nil }.prefix(turn.limit)
                 guard !replies.isEmpty else { throw AIChatFailure.empty }
                 for (offset, reply) in replies.enumerated() {
+                    if turn.alternativeTo != nil {
+                        try addAlternative(in: id, turn: turn, reply: reply, references: response.references)
+                        break
+                    }
                     typing[id] = reply.profile.name
                     try await Task.sleep(for: .milliseconds(min(1400, 300 + reply.text.count * 16)))
                     try Task.checkCancellation()
                     let sources = offset == replies.count - 1 ? response.references : nil
                     try append(AIMessage(author: reply.profile.id, name: reply.profile.name,
-                                         text: reply.text, references: sources), to: id,
-                               turn: turn, note: reply.note, first: offset == 0)
+                                         text: reply.text, references: sources, proactive: turn.proactive ? true : nil), to: id,
+                               turn: turn, reply: reply, first: offset == 0)
                 }
-            } catch AIChatFailure.rejected where turn.romance != nil {
+            } catch AIChatFailure.rejected where turn.romance != nil && !turn.proactive && turn.alternativeTo == nil {
                 guard !Task.isCancelled else { return }
                 // 로컬 장면 구분선이다. 모델 답장이나 읽음으로 표시하지 않고, 자동 재요청도 하지 않는다.
                 let cut = AIMessage(name: "장면 전환", text: turn.isGroup && !turn.usesActions ? "잠시 뒤, 다시 채팅방에 모였다." : "잠시 뒤, 조용히 다시 이야기를 꺼낼 수 있는 순간.",
@@ -541,8 +590,224 @@ final class AIChatStore {
                 catch { failures[id] = error.localizedDescription }
             } catch {
                 guard !Task.isCancelled else { return }
-                failures[id] = error.localizedDescription
+                if turn.alternativeTo != nil || turn.proactive { alert = error.localizedDescription }
+                else { failures[id] = error.localizedDescription }
             }
         }
+    }
+}
+
+extension AIChatStore {
+    func editWorld(_ value: AIWorld, roomID: UUID) throws {
+        guard let room = room(roomID), let i = archive.rooms.firstIndex(where: { $0.id == roomID }) else { return }
+        var state = value
+        state.keep(room.members)
+        if !room.usesActions { state.resetScene() }
+        guard state != room.state else { return }
+        var next = archive
+        next.rooms[i].world = state
+        if let last = room.messages.indices.last {
+            next.rooms[i].messages[last].worldAfter = state
+        }
+        next.rooms[i].choices = nil
+        try save(next)
+        stop(roomID)
+    }
+
+    /// 저장본에는 다른 저장본과 선택하지 않은 리롤 후보를 포함하지 않는다.
+    @discardableResult
+    func savePoint(in id: UUID, name: String, through messageID: UUID? = nil) throws -> UUID {
+        guard var snapshot = room(id), let i = archive.rooms.firstIndex(where: { $0.id == id }) else {
+            throw ValidationError("채팅방을 찾을 수 없어요.")
+        }
+        guard jobs[id] == nil else { throw ValidationError("답변이 끝난 뒤 저장해 주세요.") }
+        var visible = memory.visibleIDs(in: snapshot, rooms: archive.rooms)
+        let end = messageID.flatMap { id in snapshot.messages.firstIndex { $0.id == id } }
+        guard messageID == nil || end != nil else { throw ValidationError("저장할 메시지를 찾을 수 없어요.") }
+        if let end, end < snapshot.messages.count - 1 {
+            let later = snapshot.messages[(end + 1)...]
+            guard !later.contains(where: { $0.membership != nil || $0.chapter?.isCut == true }) else {
+                throw ValidationError("현재 참여자와 장면 안에서 저장해 주세요. 초대 이전은 초대 안내에서 돌아갈 수 있어요.")
+            }
+            let date = snapshot.messages[end].date
+            snapshot.messages = Array(snapshot.messages.prefix(end + 1))
+            snapshot.world = snapshot.messages[end].worldAfter
+            let included = Set(snapshot.messages.flatMap { $0.replyMemoryIDs ?? [] })
+            visible.subtract(memory.items.filter { $0.date > date && !included.contains($0.id) }.map(\.id))
+            if snapshot.messages[end].mine { snapshot.messages[end].read = false }
+        }
+        snapshot.saves = nil
+        snapshot.choices = nil
+        snapshot.returnPoints = []
+        snapshot.contact = .off
+        snapshot.contactAttempt = nil
+        snapshot.contactEnabledAt = nil
+        let title = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
+        let entry = AIChatSave(name: title.isEmpty ? "저장 \((room(id)?.saves?.count ?? 0) + 1)" : title,
+                               snapshot: snapshot, memoryIDs: visible)
+        var next = archive
+        var saves = next.rooms[i].saves ?? []
+        saves.insert(entry, at: 0)
+        next.rooms[i].saves = saves
+        try save(next)
+        return entry.id
+    }
+
+    func loadPoint(_ pointID: UUID, from id: UUID) throws -> UUID {
+        guard let entry = room(id)?.saves?.first(where: { $0.id == pointID }) else {
+            throw ValidationError("저장한 시점을 찾을 수 없어요.")
+        }
+        var copy = entry.snapshot
+        guard !copy.members.isEmpty, copy.members.allSatisfy({ profile($0) != nil }) else {
+            throw ValidationError("저장 당시 참여자가 꺼져 있거나 삭제됐어요. 기본 캐릭터 관리에서 확인해 주세요.")
+        }
+        if playMode(copy) == .roleplay { copy.romance?.level = .glance }
+        copy.title = "\(title(copy)) · \(entry.name)"
+        copy.id = UUID()
+        copy.wasGroup = true // 친구 목록에서 원래 1:1을 열 때 분기한 방을 대신 선택하지 않는다.
+        copy.updated = Date()
+        copy.inheritedMemories = entry.memoryIDs
+        var next = archive
+        next.rooms.insert(copy, at: 0)
+        try save(next)
+        return copy.id
+    }
+
+    func removePoint(_ pointID: UUID, from id: UUID) throws {
+        guard let i = archive.rooms.firstIndex(where: { $0.id == id }),
+              let entry = archive.rooms[i].saves?.first(where: { $0.id == pointID }) else { return }
+        var next = archive
+        next.rooms[i].saves?.removeAll { $0.id == pointID }
+        try save(next)
+        entry.snapshot.attachedPhotos.forEach(discard)
+    }
+
+    private func baseForRoll(_ room: AIRoom) -> (AIRoom, AIMemoryBook, AIAnswerChoices)? {
+        guard room.allowReroll, let last = room.messages.last else { return nil }
+        var base = room
+        base.messages.removeLast()
+        var book = memory
+        let choices: AIAnswerChoices
+        if let current = room.choices {
+            choices = current
+        } else {
+            // 저장본을 불러오면 선택한 답변의 기억만 원래 방에서 물려받는다.
+            let ids = last.replyMemoryIDs ?? []
+            let local = book.items.filter { ids.contains($0.id) && $0.roomID == room.id && !$0.edited && !$0.retired }
+            let inherited = room.inheritedMemories?.intersection(ids)
+            let original = AIAnswerVersion(text: last.text, references: last.references, world: room.state,
+                                           memories: local, inherited: inherited)
+            let pending = base.messages.reversed().prefix { $0.mine }.map(\.id)
+            let before = base.lastContent?.worldAfter ?? (last.replyMemoryIDs == nil ? room.state : AIWorld())
+            choices = AIAnswerChoices(messageID: last.id, before: before, unread: Set(pending), versions: [original])
+        }
+        guard choices.messageID == last.id, choices.versions.indices.contains(choices.selected) else { return nil }
+        base.world = choices.before
+        base.choices = nil
+        for i in base.messages.indices.reversed() {
+            if base.messages[i].membership != nil { continue }
+            if !base.messages[i].mine { break }
+            if choices.unread.contains(base.messages[i].id) { base.messages[i].read = false }
+        }
+        let current = choices.versions[choices.selected]
+        base.inheritedMemories?.subtract(current.inherited ?? [])
+        let prior = Set(current.memories.map(\.id))
+        book.items.removeAll { prior.contains($0.id) }
+        return (base, book, choices)
+    }
+
+    func reroll(_ id: UUID) {
+        guard jobs[id] == nil, let room = room(id), let last = room.messages.last, let author = last.author,
+              profile(author) != nil, let (base, book, _) = baseForRoll(room) else { return }
+        guard let key = readKey(), !key.isEmpty else { alert = AIChatFailure.key.localizedDescription; return }
+        var turn = makeTurn(base, forced: author, book: book)
+        turn.alternativeTo = last.text
+        turn.proactive = last.proactive == true
+        start(id, key: key, custom: turn)
+    }
+
+    private func addAlternative(in id: UUID, turn: AITurn, reply: AIReply, references: AIReferences?) throws {
+        guard let room = room(id), room.messages.last?.author == reply.profile.id,
+              let (base, prior, existing) = baseForRoll(room) else { return }
+        guard !existing.versions.contains(where: { $0.text == reply.text }) else {
+            throw ValidationError("기존 후보와 같은 답변이 왔어요. 원래 답변을 유지했어요.")
+        }
+        var world = existing.before
+        world.apply(reply.change, by: reply.profile.id, turn: turn)
+        var book = prior
+        let ids = Set(book.items.map(\.id))
+        book.record(turn, in: base, author: reply.profile.id, note: reply.note, first: !existing.unread.isEmpty, date: Date())
+        var choices = existing
+        choices.versions.append(AIAnswerVersion(text: reply.text, references: references, world: world,
+                                                memories: book.items.filter { !ids.contains($0.id) }))
+        choices.selected = choices.versions.count - 1
+        try commitChoice(choices, replacing: existing.versions[existing.selected], in: room, book: book)
+    }
+
+    func selectAnswer(_ index: Int, in id: UUID) throws {
+        guard jobs[id] == nil, let room = room(id), let (_, prior, existing) = baseForRoll(room),
+              existing.versions.indices.contains(index), existing.selected != index else { return }
+        var choices = existing
+        choices.selected = index
+        var book = prior
+        for item in choices.versions[index].memories {
+            book.items.removeAll { $0.id == item.id }
+            book.items.append(item)
+        }
+        try commitChoice(choices, replacing: existing.versions[existing.selected], in: room, book: book)
+    }
+
+    private func commitChoice(_ choices: AIAnswerChoices, replacing old: AIAnswerVersion, in room: AIRoom, book: AIMemoryBook) throws {
+        guard let i = archive.rooms.firstIndex(where: { $0.id == room.id }),
+              let j = room.messages.indices.last, room.messages[j].id == choices.messageID else { return }
+        let option = choices.versions[choices.selected]
+        var next = archive
+        // 이전 답변의 기억 중 이미 저장하거나 분기한 시점에서 필요한 것만 보관한다.
+        var book = book
+        if !old.memories.isEmpty {
+            let removed = Set(old.memories.map(\.id)).subtracting(book.items.map(\.id))
+            for var item in memory.items where removed.contains(item.id) {
+                guard archive.rooms.contains(where: { source in
+                    source.inheritedMemories?.contains(item.id) == true ||
+                    source.returnPoints?.contains { $0.inheritedMemories?.contains(item.id) == true } == true ||
+                    source.saves?.contains { $0.memoryIDs.contains(item.id) } == true
+                }) else { continue }
+                item.retired = true
+                book.items.append(item)
+            }
+        }
+        next.memory = book
+        next.rooms[i].inheritedMemories?.subtract(old.inherited ?? [])
+        next.rooms[i].inheritedMemories?.formUnion(option.inherited ?? [])
+        next.rooms[i].messages[j].replyMemoryIDs = Set(option.memories.map(\.id)).union(option.inherited ?? [])
+        next.rooms[i].messages[j].text = option.text
+        next.rooms[i].messages[j].references = option.references
+        next.rooms[i].messages[j].worldAfter = option.world
+        next.rooms[i].world = option.world
+        next.rooms[i].choices = choices
+        next.rooms[i].updated = Date()
+        try save(next)
+    }
+
+    /// 앱이 활성 상태인 동안만 확인한다. 호출 전 시도 기록을 저장해 오류·중단·재시작 시에도 연쇄 호출을 막는다.
+    @discardableResult
+    func checkContact(now: Date = Date(), calendar: Calendar = .current) -> UUID? {
+        guard jobs.isEmpty, (8..<23).contains(calendar.component(.hour, from: now)) else { return nil }
+        let today = (archive.contactHistory ?? []).filter { calendar.isDate($0, inSameDayAs: now) }
+        guard today.count < 3, now.timeIntervalSince(today.last ?? .distantPast) >= 300,
+              let room = rooms.first(where: { $0.dueForContact(at: now) }),
+              let i = archive.rooms.firstIndex(where: { $0.id == room.id }),
+              let key = readKey(), !key.isEmpty else { return nil }
+        let available = members(room).filter { !$0.handle.isEmpty && (!room.isGroup || $0.id != room.lastContent?.author) }
+        let pool = available.flatMap { Array(repeating: $0.id, count: ($0.initiative ?? .normal).weight) }
+        guard let sender = pool.randomElement() else { return nil }
+        var next = archive
+        next.contactHistory = today + [now]
+        next.rooms[i].contactAttempt = now
+        do { try save(next) } catch { alert = error.localizedDescription; return nil }
+        var turn = makeTurn(room, forced: sender)
+        turn.proactive = true
+        start(room.id, key: key, custom: turn)
+        return room.id
     }
 }

@@ -186,13 +186,26 @@ struct AIMemoryBook: Codable, Sendable {
         return result
     }
 
+    func visibleIDs(in room: AIRoom, rooms: [AIRoom]) -> Set<UUID> {
+        let audience = Set(room.members)
+        let sources = Set(rooms.filter { $0.memoryEnabled != false }.map(\.id)).subtracting(room.excludedMemoryRooms ?? [])
+        let branches = Set(rooms.filter { $0.inheritedMemories != nil }.map(\.id))
+        return Set(items.compactMap { item in
+            guard sources.contains(item.roomID), audience.contains(item.owner), audience.isSubset(of: item.witnesses) else { return nil }
+            if item.roomID != room.id {
+                if let history = room.inheritedMemories { return history.contains(item.id) ? item.id : nil }
+                if branches.contains(item.roomID) { return nil }
+            }
+            return item.retired ? nil : item.id
+        })
+    }
+
     func context(for turn: AITurn, room: AIRoom, rooms: [AIRoom]) -> AIMemoryContext {
         let active = owners(in: room, members: turn.members)
         var result = AIMemoryContext(owners: active)
         result.paused = Set(turn.members.map(\.id)).subtracting(active)
         guard !active.isEmpty else { return result }
-        let audience = Set(room.members)
-        let sources = Set(rooms.filter { $0.memoryEnabled != false }.map(\.id)).subtracting(room.excludedMemoryRooms ?? [])
+        let visible = visibleIDs(in: room, rooms: rooms)
         let topics = Self.keywords(String((turn.messages.last?.text ?? "").prefix(500)))
         let pending = turn.messages.reversed().prefix { $0.mine && !$0.read }
         let candidates = turn.speakers.filter { active.contains($0.id) }
@@ -203,7 +216,7 @@ struct AIMemoryBook: Codable, Sendable {
         for speaker in candidates where remaining > 0 {
             // 그룹은 한 요청을 공유한다. 모든 참여자가 들은 기억만 그룹에 넣는다. @호명도 마찬가지다.
             let available = items.filter {
-                $0.owner == speaker.id && !$0.retired && sources.contains($0.roomID) && audience.isSubset(of: $0.witnesses)
+                $0.owner == speaker.id && visible.contains($0.id)
             }
             guard !available.isEmpty else { continue }
             var ranked: [(AIMemory, Int)] = []

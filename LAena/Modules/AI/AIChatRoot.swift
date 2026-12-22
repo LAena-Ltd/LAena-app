@@ -50,7 +50,7 @@ struct AIChatRoot: View {
                 }
                 if wide || showRoom {
                     if let selection, let room = store.room(selection) {
-                        AIConversation(room: room, editProfile: { editor = $0 }, editRoom: { roomEditor = $0 }, restored: { open(selection) },
+                        AIConversation(room: room, editProfile: { editor = $0 }, editRoom: { roomEditor = $0 }, restored: { open(selection) }, open: open,
                                        settings: { settings = true }, compact: !wide, collapsed: collapsed, back: {
                             if wide { collapsed.toggle() } else { showRoom = false }
                         }).id(selection)
@@ -324,6 +324,9 @@ private struct AIRoomRow: View {
                 } else if store.failures[room.id] != nil {
                     Label("답장 실패", systemImage: "exclamationmark.circle").font(.subheadline)
                 } else {
+                    if room.messages.last?.proactive == true {
+                        Text("선톡").font(.caption.bold()).foregroundStyle(AIChatStyle.author)
+                    }
                     Text(preview)
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
