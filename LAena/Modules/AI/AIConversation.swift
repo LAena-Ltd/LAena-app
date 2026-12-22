@@ -16,10 +16,10 @@ struct AIConversation: View {
 
     private var people: [AIProfile] { store.members(room) }
     private var story: AIRomanceStory? {
-        guard let id = room.romance?.storyID else { return nil }
+        guard let id = room.romance?.storyID, store.archive.enabled("story." + id) else { return nil }
         return AIRomanceStory.all.first { $0.id == id }
     }
-    private var group: Bool { room.members.count > 1 }
+    private var group: Bool { people.count > 1 }
     private var ready: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || photo != nil }
 
     var body: some View {
@@ -61,7 +61,7 @@ struct AIConversation: View {
                             .disabled(!room.messages.contains { $0.photo != nil })
                         Button("참여자 초대 및 방 설정", systemImage: "person.2") { editRoom(room) }
                         if room.romance == nil {
-                            let mode = AIPlayMode(people)
+                            let mode = store.playMode(room)
                             Button("\(mode.title) 설정", systemImage: mode.symbol) { editRoom(room) }
                         }
                         Button("AI 설정", systemImage: "gearshape") { settings() }

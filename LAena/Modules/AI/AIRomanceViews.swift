@@ -14,7 +14,7 @@ struct AIStoryBrowser: View {
                 Section {
                     Button("AI 직접 만들기", systemImage: "person.crop.circle.badge.plus") { create = true }
                     Button("여러 명 초대 · 세부 설정", systemImage: "person.2") { custom = true }
-                    ForEach(store.archive.profiles) { person in
+                    ForEach(store.profiles) { person in
                         Button {
                             beginFree(person.id)
                         } label: {
@@ -37,12 +37,12 @@ struct AIStoryBrowser: View {
                 }
                 Section {
                     DisclosureGroup("시나리오로 시작하기") {
-                        ForEach(AIRomanceStory.all) { story in
+                        ForEach(AIRomanceStory.all.filter { store.archive.enabled($0.profile.builtInKey) }) { story in
                             NavigationLink {
                                 AIStoryPreview(story: story, settings: story.settings, open: finish)
                             } label: {
                                 HStack(spacing: 14) {
-                                    AIAvatar(profile: store.archive.profiles.first { $0.storyID == story.id } ?? story.profile, size: 48)
+                                    AIAvatar(profile: store.profiles.first { $0.storyID == story.id } ?? story.profile, size: 48)
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text(story.title).font(.headline)
                                         Text("\(story.name) · \(story.age)세 · \(story.job)")
@@ -89,7 +89,7 @@ private struct AIStoryPreview: View {
     @State private var failure = ""
 
     private var person: AIProfile {
-        store.archive.profiles.first { $0.storyID == story.id } ?? story.profile
+        store.profiles.first { $0.storyID == story.id } ?? story.profile
     }
 
     var body: some View {
@@ -209,7 +209,7 @@ struct AIRomanceMenu: View {
     let room: AIRoom
     let options: AIRomance
     let edit: () -> Void
-    private var mode: AIPlayMode { AIPlayMode(store.members(room)) }
+    private var mode: AIPlayMode { store.playMode(room) }
 
     var body: some View {
         Menu {

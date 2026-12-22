@@ -30,6 +30,7 @@ final class AIChatStore {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             if FileManager.default.fileExists(atPath: index.path) {
                 archive = try JSONDecoder().decode(AIArchive.self, from: Data(contentsOf: index))
+                archive.identifyLegacyExamples()
             } else {
                 archive = .firstLaunch()
                 try save(archive)
@@ -40,9 +41,65 @@ final class AIChatStore {
         }
     }
 
-    func profile(_ id: UUID) -> AIProfile? { archive.profiles.first { $0.id == id } }
-    func room(_ id: UUID) -> AIRoom? { archive.rooms.first { $0.id == id } }
+    var profiles: [AIProfile] { archive.profiles.filter { archive.enabled($0.builtInKey) } }
+    var rooms: [AIRoom] { archive.rooms.filter { !members($0).isEmpty } }
+
+    func profile(_ id: UUID) -> AIProfile? {
+        archive.profiles.first { $0.id == id && archive.enabled($0.builtInKey) }
+    }
+
+    func room(_ id: UUID) -> AIRoom? { archive.rooms.first { $0.id == id && !members($0).isEmpty } }
     func members(_ room: AIRoom) -> [AIProfile] { room.members.compactMap(profile) }
+
+    // 잠시 꺼 둔 멤버가 돌아올 때도 방의 표현 범위를 유지한다.
+    func playMode(_ room: AIRoom) -> AIPlayMode {
+        AIPlayMode(archive.profiles.filter { room.members.contains($0.id) })
+    }
+
+    func setEnabled(_ enabled: Bool, keys: Set<String>) throws {
+        var next = archive
+        var disabled = next.disabledBuiltIns ?? []
+        if enabled { disabled.subtract(keys) } else { disabled.formUnion(keys) }
+        next.disabledBuiltIns = disabled
+        let affected = Set(archive.profiles.filter {
+            $0.builtInKey.map(keys.contains) == true && archive.enabled($0.builtInKey) != next.enabled($0.builtInKey)
+        }.map(\.id))
+        try save(next)
+        for room in next.rooms where !affected.isDisjoint(with: room.members) { stop(room.id) }
+    }
+
+    func deletionNotice(_ key: String) -> String {
+        guard let person = archive.profiles.first(where: { $0.builtInKey == key }) else {
+            return "기본 목록에서 영구 삭제합니다. 직접 만든 AI는 유지됩니다."
+        }
+        let count = archive.rooms.filter { $0.members == [person.id] }.count
+        return "\(person.mention) 계정과 기억, 이 AI만 있는 방 \(count)개와 그 사진이 삭제됩니다. 다른 AI가 있는 방은 기존 대화를 보존합니다. 삭제는 되돌릴 수 없습니다."
+    }
+
+    func deleteBuiltIn(_ key: String) throws {
+        var next = archive
+        next.deletedBuiltIns = (next.deletedBuiltIns ?? []).union([key])
+        next.disabledBuiltIns?.remove(key)
+        var files: [UUID] = []
+        var affected: [UUID] = []
+        if let person = next.profiles.first(where: { $0.builtInKey == key }) {
+            if let avatar = person.avatar { files.append(avatar) }
+            next.profiles.removeAll { $0.id == person.id }
+            for i in next.rooms.indices.reversed() where next.rooms[i].members.contains(person.id) {
+                affected.append(next.rooms[i].id)
+                next.rooms[i].members.removeAll { $0 == person.id }
+                if next.rooms[i].members.isEmpty {
+                    files += next.rooms.remove(at: i).messages.compactMap(\.photo)
+                } else {
+                    next.rooms[i].wasGroup = true
+                }
+            }
+        }
+        try save(next)
+        affected.forEach { stop($0) }
+        files.forEach { discard($0) }
+    }
+
     func title(_ room: AIRoom) -> String {
         room.title.isEmpty ? members(room).map(\.name).joined(separator: ", ") : room.title
     }
@@ -65,7 +122,13 @@ final class AIChatStore {
 
     func storeProfile(_ value: AIProfile, photo: Data?) throws {
         var next = archive
+        guard archive.enabled(value.builtInKey) else { throw ValidationError("사용하지 않는 기본 캐릭터입니다.") }
         var edited = value
+        if profile(value.id) == nil {
+            edited.handle = availableHandle(value.handle)
+        } else if archive.profiles.contains(where: { $0.id != value.id && $0.handle.lowercased() == value.handle.lowercased() }) {
+            throw ValidationError("이미 사용하는 계정 이름입니다.")
+        }
         let old = profile(value.id)?.avatar
         if let photo { edited.avatar = try write(photo) }
         if let i = next.profiles.firstIndex(where: { $0.id == value.id }) {
@@ -83,6 +146,8 @@ final class AIChatStore {
     }
 
     func removeProfile(_ profile: AIProfile) throws {
+        guard let profile = archive.profiles.first(where: { $0.id == profile.id }) else { return }
+        if let key = profile.builtInKey { try deleteBuiltIn(key); return }
         var next = archive
         guard !next.rooms.contains(where: { $0.members == [profile.id] }) else {
             throw ValidationError("이 AI만 있는 채팅방에 다른 AI를 초대하거나 해당 방을 먼저 삭제해 주세요.")
@@ -100,21 +165,24 @@ final class AIChatStore {
         init(_ text: String) { errorDescription = text }
     }
 
-    private func uniqueProfile(_ source: AIProfile) -> AIProfile {
-        var new = source
+    func availableHandle(_ source: String) -> String {
         let handles = Set(archive.profiles.map { $0.handle.lowercased() })
+        var candidate = source
         var suffix = 2
-        while handles.contains(new.handle.lowercased()) {
-            new.handle = "\(source.handle)_\(suffix)"
+        while handles.contains(candidate.lowercased()) {
+            let tail = "_\(suffix)"
+            candidate = String(source.prefix(24 - tail.count)) + tail
             suffix += 1
         }
-        return new
+        return candidate
     }
 
     /// 원본에서 처음 추가할 때만 복사한다. 직접 고친 이름, 말투와 사진은 다시 덮지 않는다.
     func addCharacter(_ character: AICharacter) throws -> AIProfile {
+        guard archive.enabled(character.profile.builtInKey) else { throw ValidationError("사용하지 않는 캐릭터입니다.") }
         if let current = archive.profiles.first(where: { $0.characterID == character.id }) { return current }
-        let person = uniqueProfile(character.profile)
+        var person = character.profile
+        person.handle = availableHandle(person.handle)
         try storeProfile(person, photo: nil)
         return person
     }
@@ -122,7 +190,7 @@ final class AIChatStore {
     func freeChat(with id: UUID, romance: Bool, fresh: Bool = false) throws -> UUID {
         guard profile(id) != nil else { throw ValidationError("프로필을 찾을 수 없어요.") }
         if !fresh, let room = archive.rooms.first(where: {
-            $0.members == [id] && ($0.romance != nil) == romance && $0.romance?.storyID == nil &&
+            $0.wasGroup != true && $0.members == [id] && ($0.romance != nil) == romance && $0.romance?.storyID == nil &&
             $0.messages.first?.chapter != .opening
         }) { return room.id }
         let room = AIRoom(members: [id], search: !romance, romance: romance ? AIRomance(style: .chat) : nil)
@@ -133,11 +201,13 @@ final class AIChatStore {
     /// 프로필과 첫 메시지가 들어 있는 방을 한 번에 저장한다. 이미 편집한 계정은 그대로 둔다.
     func beginStory(_ story: AIRomanceStory, settings: AIRomance) throws -> UUID {
         var next = archive
-        let person: AIProfile
+        guard archive.enabled(story.profile.builtInKey) else { throw ValidationError("사용하지 않는 캐릭터입니다.") }
+        var person: AIProfile
         if let old = next.profiles.first(where: { $0.storyID == story.id }) {
             person = old
         } else {
-            person = uniqueProfile(story.profile)
+            person = story.profile
+            person.handle = availableHandle(person.handle)
             next.profiles.append(person)
         }
         let first = AIMessage(author: person.id, name: person.name, text: story.opening, chapter: .opening)
@@ -159,21 +229,23 @@ final class AIChatStore {
 
     func storeRoom(_ value: AIRoom) throws {
         var next = archive
-        guard !value.members.isEmpty, value.members.allSatisfy({ profile($0) != nil }) else {
+        let previous = room(value.id)
+        guard !members(value).isEmpty, value.members.allSatisfy({ profile($0) != nil || previous?.members.contains($0) == true }) else {
             throw ValidationError("초대할 AI를 골라 주세요.")
         }
         var value = value
-        let mode = AIPlayMode(members(value))
+        let mode = playMode(value)
         if mode == .roleplay { value.romance?.level = .glance }
         if let i = next.rooms.firstIndex(where: { $0.id == value.id }) {
             // 새 참여자에게 이전 성인 장면과 사진을 전송하지 않는다. 기기에는 그대로 보존한다.
             let old = next.rooms[i]
-            if mode == .roleplay, old.romance != nil, AIPlayMode(members(old)) == .romance, !old.messages.isEmpty {
+            if mode == .roleplay, old.romance != nil, playMode(old) == .romance, !old.messages.isEmpty {
                 next.rooms[i].messages.append(
                     AIMessage(name: "장면 전환", text: "새 멤버와 함께 대화를 시작합니다.", chapter: .transition)
                 )
             }
             // 설정을 여는 동안 도착한 메시지도 보존한다.
+            if old.members.count > 1 { next.rooms[i].wasGroup = true }
             next.rooms[i].members = value.members
             next.rooms[i].title = value.title
             next.rooms[i].limit = value.limit
@@ -182,7 +254,6 @@ final class AIChatStore {
         } else {
             next.rooms.insert(value, at: 0)
         }
-        let previous = room(value.id)
         let changed = previous?.members != value.members || previous?.romance != value.romance ||
             previous?.limit != value.limit || previous?.search != value.search
         try save(next)
@@ -225,7 +296,7 @@ final class AIChatStore {
     @discardableResult
     func send(_ text: String, photo: Data?, to id: UUID) -> Bool {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty || photo != nil else { return false }
+        guard room(id) != nil, !body.isEmpty || photo != nil else { return false }
         guard let key = readKey(), !key.isEmpty else { alert = AIChatFailure.key.localizedDescription; return false }
         var image: UUID?
         do {
@@ -257,7 +328,7 @@ final class AIChatStore {
         guard let room = room(id) else { return }
         let model = defaults.string(forKey: "ai.model") ?? "gemini-3.8-flash"
         let turn = AITurn(room: room, members: members(room), user: username, model: model,
-                          directory: directory, continuing: room.messages.last?.mine == false)
+                          directory: directory, continuing: room.messages.last?.mine == false, playMode: playMode(room))
         guard let first = turn.speakers.first else { return }
         typing[id] = turn.speakers.count == 1 ? first.name : "참여자"
         // 새 입력은 이전 작업을 취소한다. 취소된 작업이 나중에 돌려주는 응답과 오류도 무시한다.

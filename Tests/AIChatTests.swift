@@ -118,6 +118,7 @@ struct AIChatTests {
         print("PASS 연속 전송 / 읽음·작성 중 / 수동 이어가기 / 취소·실패 / 재실행·사진 삭제")
         try await romance()
         try await freeChat()
+        try builtInManagement()
     }
 
     @MainActor
@@ -291,5 +292,52 @@ struct AIChatTests {
         precondition(restored.profile(again.id)?.name == edited.name)
         precondition(restored.profile(again.id)?.avatar == again.avatar)
         print("PASS 자유 대화와 시나리오 분리 / 첫마디 한 번 / 17개 프로필 검색·수정·저장 / 기본 프사와 직접 지정한 사진 / 자유 역할극·초대·장면 분리")
+    }
+
+    @MainActor
+    private static func builtInManagement() throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = AIChatStore(directory: base, readKey: { "mock" })
+        let item = AICharacter.all[1]
+        let builtIn = try store.addCharacter(item)
+        let key = builtIn.builtInKey!
+        try store.storeProfile(builtIn, photo: Data([2]))
+        let avatar = AITurn.file(store.profile(builtIn.id)!.avatar!, at: base)
+        let person = AIProfile(name: builtIn.name, handle: builtIn.handle.uppercased(), knowledge: "내 기억")
+        try store.storeProfile(person, photo: Data([3]))
+        let mine = store.profile(person.id)!
+        precondition(mine.handle.lowercased() == builtIn.handle + "_2" && mine.builtInKey == nil)
+        let ownRoom = try store.freeChat(with: mine.id, romance: false)
+        let direct = try store.freeChat(with: builtIn.id, romance: false)
+        let group = AIRoom(members: [mine.id, builtIn.id],
+                           messages: [AIMessage(author: builtIn.id, name: builtIn.name, text: "기록")])
+        try store.storeRoom(group)
+        precondition(store.send("사진", photo: Data([4]), to: direct))
+        let photo = AITurn.file(store.room(direct)!.messages[0].photo!, at: base)
+        try store.setEnabled(false, keys: [key])
+        precondition(store.room(direct) == nil && store.typing[direct] == nil && store.profile(builtIn.id) == nil)
+        precondition(store.members(group).map(\.id) == [mine.id] && !store.send("중단", photo: nil, to: direct))
+        do { _ = try store.addCharacter(item); fatalError() } catch is AIChatStore.ValidationError {}
+        let loaded = AIChatStore(directory: base, readKey: { nil })
+        precondition(loaded.room(direct) == nil && loaded.profile(mine.id)?.knowledge == "내 기억")
+        try loaded.setEnabled(true, keys: [key])
+        precondition(loaded.room(direct)?.messages.count == 1 && loaded.members(group).count == 2)
+        try loaded.setEnabled(false, keys: [key])
+        try loaded.deleteBuiltIn(key)
+        try loaded.setEnabled(true, keys: [key])
+        let final = AIChatStore(directory: base, readKey: { nil })
+        precondition(final.archive.profiles.allSatisfy { $0.id != builtIn.id } && !final.archive.enabled(key))
+        precondition(!FileManager.default.fileExists(atPath: avatar.path) && !FileManager.default.fileExists(atPath: photo.path))
+        precondition(final.room(group.id)?.messages.count == 1 && final.room(group.id)?.members == [mine.id])
+        let reopened = try final.freeChat(with: mine.id, romance: false)
+        precondition(reopened == ownRoom && final.profile(mine.id)?.avatar == mine.avatar)
+        let story = AIRomanceStory.all[0]
+        try final.deleteBuiltIn(story.profile.builtInKey!)
+        do { _ = try final.beginStory(story, settings: story.settings); fatalError() } catch is AIChatStore.ValidationError {}
+        let keys = Set(final.archive.profiles.compactMap(\.builtInKey))
+        try final.setEnabled(false, keys: keys)
+        precondition(final.profiles.map(\.id) == [mine.id])
+        print("PASS 기본 AI 끄기·복구·영구 삭제 / 중복 계정 분리 / 단체방 보존 / 사진 삭제 / 재실행")
     }
 }

@@ -16,6 +16,13 @@ struct AIProfile: Identifiable, Codable, Sendable {
     var nickname: String?
 
     var useSymbol: Bool?
+    var exampleID: String?
+
+    var builtInKey: String? {
+        if let characterID { return "anime." + characterID }
+        if let storyID { return "story." + storyID }
+        return exampleID.map { "example." + $0 }
+    }
 
     var portraitID: String? {
         guard avatar == nil, useSymbol != true else { return nil }
@@ -34,11 +41,11 @@ struct AIProfile: Identifiable, Codable, Sendable {
     static func examples() -> [Self] {
         [
             Self(name: "하루", handle: "haru", bio: "사진이랑 산책을 좋아해",
-                 persona: "친한 친구처럼 반말로 다정하게 대화해. 사진에서 눈에 띄는 작은 디테일과 색을 좋아해. 이모지는 가끔만 써.", symbol: "sun.max.fill"),
+                 persona: "친한 친구처럼 반말로 다정하게 대화해. 사진에서 눈에 띄는 작은 디테일과 색을 좋아해. 이모지는 가끔만 써.", symbol: "sun.max.fill", exampleID: "haru"),
             Self(name: "루카", handle: "luka", bio: "음악과 게임 얘기라면 밤새도록",
-                 persona: "음악과 게임을 즐겨. 재치 있는 한마디를 좋아하고 다른 친구 말에 장난스럽게 받아쳐. 짧게 반말로 말해.", color: 1, symbol: "headphones"),
+                 persona: "음악과 게임을 즐겨. 재치 있는 한마디를 좋아하고 다른 친구 말에 장난스럽게 받아쳐. 짧게 반말로 말해.", color: 1, symbol: "headphones", exampleID: "luka"),
             Self(name: "소이", handle: "soi", bio: "궁금한 건 끝까지 찾아보는 편",
-                 persona: "새로운 지식을 좋아하고 정확하게 이야기해. 근거가 부족하면 솔직하게 말하고, 친구에게 말하듯 쉽게 풀어 줘.", color: 2, symbol: "leaf.fill")
+                 persona: "새로운 지식을 좋아하고 정확하게 이야기해. 근거가 부족하면 솔직하게 말하고, 친구에게 말하듯 쉽게 풀어 줘.", color: 2, symbol: "leaf.fill", exampleID: "soi")
         ]
     }
 }
@@ -76,11 +83,31 @@ struct AIRoom: Identifiable, Codable, Sendable {
     var messages: [AIMessage] = []
     var updated = Date()
     var romance: AIRomance?
+    var wasGroup: Bool?
 }
 
 struct AIArchive: Codable {
     var profiles: [AIProfile]
     var rooms: [AIRoom]
+    var disabledBuiltIns: Set<String>?
+    var deletedBuiltIns: Set<String>?
+
+    func enabled(_ key: String?) -> Bool {
+        guard let key else { return true }
+        return disabledBuiltIns?.contains(key) != true && deletedBuiltIns?.contains(key) != true
+    }
+
+    // 이전 기본 친구는 고정 ID가 없었다. 같은 이름만으로 사용자의 계정을 분류하지 않는다.
+    mutating func identifyLegacyExamples() {
+        for original in AIProfile.examples() {
+            guard let i = profiles.firstIndex(where: {
+                $0.builtInKey == nil && $0.handle == original.handle && $0.persona == original.persona &&
+                $0.name == original.name && $0.bio == original.bio
+            }), !profiles.contains(where: { $0.builtInKey == original.builtInKey }),
+            deletedBuiltIns?.contains(original.builtInKey!) != true else { continue }
+            profiles[i].exampleID = original.exampleID
+        }
+    }
 
     static func firstLaunch() -> Self {
         let people = AIProfile.examples()
@@ -103,14 +130,14 @@ struct AITurn: Sendable {
     let model: String
     let directory: URL
 
-    init(room: AIRoom, members: [AIProfile], user: String, model: String, directory: URL, continuing: Bool) {
+    init(room: AIRoom, members: [AIProfile], user: String, model: String, directory: URL, continuing: Bool, playMode: AIPlayMode? = nil) {
         self.members = members
         self.user = user
         self.model = model
         self.directory = directory
         self.continuing = continuing
         // @호명으로 발화자가 좁혀져도 장면의 설정은 참여자 전체를 기준으로 한다.
-        playMode = AIPlayMode(members)
+        self.playMode = playMode ?? AIPlayMode(members)
         romance = room.romance
         // 전환 이전 기록은 기기에만 남긴다. 거부된 장면의 글과 사진도 다음 요청에 싣지 않는다.
         if let cut = room.messages.lastIndex(where: { $0.chapter?.isCut == true }) {

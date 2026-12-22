@@ -11,12 +11,13 @@ struct AIChatRoot: View {
     @State private var settings = false
     @State private var stories = false
     @State private var characters = false
+    @State private var managing = false
     @State private var query = ""
     @State private var column: NavigationSplitViewColumn = .sidebar
     @AppStorage("ai.lastRoom") private var lastRoom = ""
 
     private var rooms: [AIRoom] {
-        store.archive.rooms.filter { room in
+        store.rooms.filter { room in
             query.isEmpty || store.title(room).localizedCaseInsensitiveContains(query)
                 || store.members(room).contains { $0.name.localizedCaseInsensitiveContains(query) }
                 || room.messages.contains { $0.text.localizedCaseInsensitiveContains(query) }
@@ -55,11 +56,15 @@ struct AIChatRoot: View {
         .tint(LAenaModule.ai.color)
         .onAppear {
             if selection == nil, sizeClass == .regular {
-                selection = store.archive.rooms.first { $0.id.uuidString == lastRoom }?.id ?? store.archive.rooms.first?.id
+                selection = store.rooms.first { $0.id.uuidString == lastRoom }?.id ?? store.rooms.first?.id
             }
         }
         .onChange(of: selection) { _, id in if let id { lastRoom = id.uuidString } }
         .sheet(isPresented: $stories) { AIStoryBrowser(open: open) }
+        .onChange(of: store.rooms.map(\.id)) { _, ids in
+            if let selection, !ids.contains(selection) { self.selection = nil; column = .sidebar }
+        }
+        .sheet(isPresented: $managing) { AIBuiltInManager() }
         .sheet(isPresented: $characters) { AICharacterLibrary(open: open) }
         .sheet(item: $editor) { person in
             AIProfileEditor(value: person, startChat: { id, romance in openDirect(id, romance: romance) })
@@ -95,7 +100,7 @@ struct AIChatRoot: View {
                                     Text("AI 만들기").font(.caption.weight(.medium))
                                 }
                             }
-                            ForEach(store.archive.profiles) { p in
+                            ForEach(store.profiles) { p in
                                 Button { openDirect(p.id) } label: {
                                     VStack(spacing: 7) {
                                         AIAvatar(profile: p, size: 52)
@@ -122,15 +127,17 @@ struct AIChatRoot: View {
                     }
                     Button("애니 캐릭터", systemImage: "person.crop.rectangle.stack") { characters = true }
                         .font(.subheadline)
+                    Button("기본 캐릭터 관리", systemImage: "switch.2") { managing = true }
+                        .font(.subheadline)
                     Menu("AI 프로필 관리", systemImage: "person.2") {
                         Button("AI 만들기", systemImage: "plus") { editor = AIProfile() }
-                        ForEach(store.archive.profiles) { p in
+                        ForEach(store.profiles) { p in
                             Button("\(p.name)  \(p.mention)") { editor = p }
                         }
                     }
                     .font(.subheadline)
-                    .disabled(store.archive.profiles.isEmpty)
-                } header: { Text("AI 친구 \(store.archive.profiles.count)") }
+                    .disabled(store.profiles.isEmpty)
+                } header: { Text("AI 친구 \(store.profiles.count)") }
                 if !caption.hasDirectAPIKey {
                     Button("Google API 키 설정", systemImage: "key.fill") { settings = true }
                 }
@@ -189,11 +196,15 @@ private struct AIRoomRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
                     if room.romance != nil {
-                        Image(systemName: AIPlayMode(store.members(room)).symbol + ".fill").font(.caption2).foregroundStyle(.pink)
+                        Image(systemName: store.playMode(room).symbol + ".fill").font(.caption2).foregroundStyle(.pink)
                     }
                     Text(store.title(room)).font(.headline).lineLimit(1)
-                    if room.members.count > 1 {
-                        Text("\(room.members.count + 1)").font(.caption).foregroundStyle(.secondary)
+                    if let person = store.members(room).first, room.members.count == 1,
+                       store.profiles.contains(where: { $0.id != person.id && $0.name == person.name }) {
+                        Text(person.mention).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if store.members(room).count > 1 {
+                        Text("\(store.members(room).count + 1)").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                     if let last = room.messages.last {

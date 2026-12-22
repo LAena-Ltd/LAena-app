@@ -70,8 +70,9 @@ struct AIProfileEditor: View {
     private var exists: Bool { store.profile(value.id) != nil }
     private var cleanName: String { value.name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var handle: String {
-        if !value.handle.isEmpty { return value.handle }
-        return String(cleanName.filter { $0.isLetter || $0.isNumber || $0 == "_" }.prefix(24))
+        let proposed = value.handle.isEmpty
+            ? String(cleanName.filter { $0.isLetter || $0.isNumber || $0 == "_" }.prefix(24)) : value.handle
+        return exists ? proposed : store.availableHandle(proposed)
     }
 
     private var warning: String? {
@@ -180,6 +181,12 @@ struct AIProfileEditor: View {
                                 save(open: true, romance: true)
                             }.disabled(warning != nil)
                         }
+                        if let key = value.builtInKey {
+                            Button("기본 캐릭터 끄기", systemImage: "power") {
+                                do { try store.setEnabled(false, keys: [key]); dismiss() }
+                                catch { self.error = error.localizedDescription }
+                            }
+                        }
                         Button("AI 계정 삭제", role: .destructive) { confirm = true }
                     }
                 }
@@ -197,7 +204,9 @@ struct AIProfileEditor: View {
                     do { try store.removeProfile(value); dismiss() }
                     catch { self.error = error.localizedDescription }
                 }
-            } message: { Text("참여 중인 방에서 빠지고 프로필과 사진이 삭제돼요. 기존 메시지는 남아요.") }
+            } message: {
+                Text(value.builtInKey.map { store.deletionNotice($0) } ?? "참여 중인 방에서 빠지고 프로필과 사진이 삭제돼요. 기존 메시지는 남아요.")
+            }
             .alert("프로필을 변경할 수 없어요", isPresented: .constant(!error.isEmpty)) {
                 Button("확인") { error = "" }
             } message: { Text(error) }
@@ -235,7 +244,7 @@ struct AIRoomEditor: View {
     @State private var previousRomance: AIRomance?
     @State private var previousSearch: Bool?
 
-    private var mode: AIPlayMode { AIPlayMode(store.members(value)) }
+    private var mode: AIPlayMode { store.playMode(value) }
 
     private var romanceEnabled: Binding<Bool> {
         Binding(get: { value.romance != nil }, set: { enabled in
@@ -260,7 +269,7 @@ struct AIRoomEditor: View {
                 Section {
                     Button("AI 만들기", systemImage: "person.crop.circle.badge.plus") { create = true }
                     Button("애니 캐릭터에서 초대", systemImage: "person.crop.rectangle.stack") { characters = true }
-                    ForEach(store.archive.profiles) { person in
+                    ForEach(store.profiles) { person in
                         let included = value.members.contains(person.id)
                         Button {
                             if included { value.members.removeAll { $0 == person.id } }
@@ -279,7 +288,7 @@ struct AIRoomEditor: View {
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
-                } header: { Text("참여할 AI \(value.members.count)명") }
+                } header: { Text("참여할 AI \(store.members(value).count)명") }
                 footer: {
                     Text("한 명을 고르면 1:1, 여러 명은 단체 채팅이 됩니다. 초대된 AI는 이 방의 최근 대화와 사진을 참고할 수 있어요.")
                 }
@@ -289,7 +298,7 @@ struct AIRoomEditor: View {
                     }.tint(.pink)
                 } footer: {
                     if mode == .roleplay, let old = store.room(value.id), old.romance != nil,
-                       AIPlayMode(store.members(old)) == .romance, !old.messages.isEmpty {
+                       store.playMode(old) == .romance, !old.messages.isEmpty {
                         Text("새 멤버와 새 장면에서 시작합니다. 이전 장면의 대화와 사진은 기기에 남아요.")
                     } else {
                         Text("관계와 문체를 설정할 수 있어요. 켜면 Google 검색이 꺼지고 원할 때 다시 켤 수 있어요.")
@@ -300,7 +309,7 @@ struct AIRoomEditor: View {
                 }
                 Section {
                     Toggle("Google 검색", isOn: $value.search)
-                    if value.members.count > 1 {
+                    if store.members(value).count > 1 {
                         Stepper("한 차례에 최대 \(value.limit)명 답장", value: $value.limit, in: 1...3)
                     }
                 } footer: {
@@ -316,7 +325,7 @@ struct AIRoomEditor: View {
                         value.title = value.title.trimmingCharacters(in: .whitespacesAndNewlines)
                         do { try store.storeRoom(value); dismiss(); saved(value.id) }
                         catch { self.error = error.localizedDescription }
-                    }.disabled(value.members.isEmpty)
+                    }.disabled(store.members(value).isEmpty)
                 }
             }
             .sheet(isPresented: $characters) {
