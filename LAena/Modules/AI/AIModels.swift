@@ -74,12 +74,13 @@ struct AIMessage: Identifiable, Codable, Sendable {
     var references: AIReferences?
     var chapter: AIChapter?
     var membership: Membership?
+    var memberID: UUID?
     var mine: Bool { author == nil && chapter == nil && membership == nil }
     var preview: String { photo == nil ? text : (text.isEmpty ? "사진" : "사진 · \(text)") }
 
-    static func notice(_ kind: Membership, name: String) -> Self {
+    static func notice(_ kind: Membership, name: String, memberID: UUID) -> Self {
         let text = kind == .invited ? "\(name)님이 초대되었습니다." : "\(name)님이 나갔습니다."
-        return Self(name: name, text: text, membership: kind)
+        return Self(name: name, text: text, membership: kind, memberID: memberID)
     }
 }
 
@@ -97,7 +98,7 @@ struct AIRoom: Identifiable, Codable, Sendable {
 
     // 멘션·일시 중지에 따라 발화 가능 인원이 달라져도 방의 대화 방식은 그대로다.
     var isGroup: Bool { members.count > 1 }
-    var usesActions: Bool { !isGroup && romance?.style == .scene }
+    var usesActions: Bool { romance?.style == .scene }
     var lastContent: AIMessage? { messages.last { $0.membership == nil } }
 
     // 입퇴장 안내는 화면에만 남긴다. 대화 기록의 길이 제한이나 화자 선택에 영향을 주지 않는다.
@@ -112,15 +113,20 @@ struct AIArchive: Codable {
     var disabledBuiltIns: Set<String>?
     var deletedBuiltIns: Set<String>?
     var memory: AIMemoryBook?
-    var storyStyleVersion: Int? = 1
+    var storyStyleVersion: Int? = 2
 
     mutating func upgradeStoryStyle() {
-        guard storyStyleVersion == nil else { return }
-        // 1.7.2까지 자유 스토리의 기본값은 메신저였다. 시나리오에서 고른 문체는 유지한다.
-        for i in rooms.indices where !rooms[i].isGroup && rooms[i].romance?.storyID == nil {
-            rooms[i].romance?.style = .scene
+        guard (storyStyleVersion ?? 0) < 2 else { return }
+        for i in rooms.indices where rooms[i].romance != nil {
+            if rooms[i].isGroup {
+                // 1.7.4까지 단체방은 저장된 문체에 관계없이 모두 온라인이었다.
+                rooms[i].romance?.style = .chat
+            } else if storyStyleVersion == nil && rooms[i].romance?.storyID == nil {
+                // 1.7.2까지의 1:1 자유 스토리에만 기본 문체를 적용한다.
+                rooms[i].romance?.style = .scene
+            }
         }
-        storyStyleVersion = 1
+        storyStyleVersion = 2
     }
 
     func enabled(_ key: String?) -> Bool {
@@ -157,6 +163,7 @@ struct AITurn: Sendable {
     let romance: AIRomance?
     let isGroup: Bool
     let usesActions: Bool
+    private(set) var joinedAfter: [UUID: [String]] = [:]
     var structuredReply: Bool { speakers.count > 1 || memory.collecting || usesActions }
     let playMode: AIPlayMode
     let afterCut: Bool
@@ -183,6 +190,21 @@ struct AITurn: Sendable {
         } else {
             messages = room.recentContent(32)
             afterCut = false
+        }
+        // 단체 스토리에서만 현재 참여자가 마지막으로 합류한 시점을 표시한다.
+        // 안내 문구나 내부 UUID는 모델에 전달하지 않는다.
+        if isGroup, usesActions, let first = messages.first {
+            var remaining = Dictionary(uniqueKeysWithValues: members.map { ($0.id, $0.mention) })
+            var arrivals: [String] = []
+            for item in room.messages.reversed() {
+                if item.membership == .invited, let id = item.memberID, let name = remaining.removeValue(forKey: id) {
+                    arrivals.append(name)
+                } else if item.membership == nil && !arrivals.isEmpty {
+                    joinedAfter[item.id] = Array(arrivals.reversed())
+                    arrivals.removeAll()
+                }
+                if item.id == first.id { break }
+            }
         }
         search = room.search
         let tokens = Set((messages.last?.text ?? "").lowercased().split {

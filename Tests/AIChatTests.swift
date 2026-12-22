@@ -122,6 +122,7 @@ struct AIChatTests {
         try await membership()
         try await romance()
         try storyActions()
+        try groupStory()
         try await freeChat()
         try builtInManagement()
         try await longTermMemory()
@@ -302,6 +303,7 @@ struct AIChatTests {
         }
         var group = dm
         group.members.append(people[1].id)
+        group.romance?.style = .chat
         group.messages = [AIMessage(name: "나", text: "안녕!")]
         let multi = store.makeTurn(group)
         let fields = try required(multi)
@@ -320,6 +322,71 @@ struct AIChatTests {
         let restored = AIChatStore(directory: directory, readKey: { nil })
         precondition(restored.room(dm.id)?.romance?.style == .chat)
         print("PASS 기존 개인 스토리 전환 / 행동과 대사 한 메시지 / 메모 동시 수집 / 온라인 단체방·이어가기 / 문체 저장")
+    }
+
+    @MainActor
+    private static func groupStory() throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let people = AIProfile.examples()
+        let a = people[0], b = people[1], c = people[2]
+        let oldGroup = AIRoom(members: [a.id, b.id], romance: AIRomance(style: .scene, relationship: "친구"))
+        let last = AIMessage(author: a.id, name: a.name, text: "(악보를 펼친다.)\n여기부터 해볼까?")
+        var personal = AIRoom(members: [a.id], messages: [last], romance: AIRomance(scene: "공연 직전의 연습실"))
+        let legacy = AIArchive(profiles: people, rooms: [oldGroup, personal], memory: AIMemoryBook(), storyStyleVersion: 1)
+        try JSONEncoder().encode(legacy).write(to: base.appending(path: "conversations.json"))
+        let store = AIChatStore(directory: base, readKey: { nil })
+        var old = store.room(oldGroup.id)!
+        precondition(old.romance?.style == .chat && old.romance?.relationship == "친구")
+        precondition(store.room(personal.id)!.usesActions)
+        old.romance?.style = .scene
+        try store.storeRoom(old)
+        personal.members.append(b.id)
+        try store.storeRoom(personal)
+        let invited = store.room(personal.id)!
+        let next = store.makeTurn(invited)
+        precondition(next.isGroup && next.usesActions && next.continuing && !next.afterCut)
+        precondition(next.speakers.map(\.id) == [b.id] && next.joinedAfter[last.id] == ["@luka"])
+        let request = try AIGemini.makeRequest(next, key: "mock")
+        let raw = String(decoding: request.httpBody!, as: UTF8.self)
+        precondition(raw.contains("단체 스토리") && raw.contains("공연 직전의 연습실") && raw.contains("악보를 펼친다"))
+        precondition(!raw.contains("각자 다른 장소에서 온라인") && !raw.contains("개인 스토리") && !raw.contains("초대되었습니다"))
+        precondition(!raw.contains(b.id.uuidString) && raw.contains(AIRomanceLevel.flirt.detail))
+        var scene = invited
+        scene.members.append(c.id)
+        scene.limit = 2
+        scene.messages.append(AIMessage(name: "나", text: "후렴부터 맞춰 볼까?", memoryOwners: Set(scene.members)))
+        let turn = store.makeTurn(scene)
+        let json = try JSONSerialization.jsonObject(with: AIGemini.makeRequest(turn, key: "mock").httpBody!) as! [String: Any]
+        let config = json["generationConfig"] as! [String: Any]
+        let schema = config["responseJsonSchema"] as! [String: Any]
+        let item = schema["items"] as! [String: Any]
+        precondition((item["required"] as! [String]).contains("action") && schema["maxItems"] as? Int == 2)
+        precondition(turn.memory.collecting)
+        let lines = """
+        [{"speaker":"haru","action":"펜을 루카 쪽으로 건넨다.","text":"시작점 표시해 줘."},
+         {"speaker":"haru","action":"반복","text":"중복"},
+         {"speaker":"luka","action":"펜을 받아 악보에 동그라미를 친다.","text":"여기지?"},
+         {"speaker":"soi","action":"늦은 반응","text":"다음에"}]
+        """
+        let result = try AIGemini.parse(payload(lines), status: 200, turn: turn)
+        precondition(result.replies.map(\.profile.id) == [a.id, b.id])
+        precondition(result.replies.map(\.text) == ["(펜을 루카 쪽으로 건넨다.)\n시작점 표시해 줘.", "(펜을 받아 악보에 동그라미를 친다.)\n여기지?"])
+        scene.messages.append(AIMessage(name: "나", text: "@luka 준비됐어?"))
+        let called = store.makeTurn(scene)
+        precondition(called.speakers.map(\.id) == [b.id] && called.usesActions && called.structuredReply)
+        let restored = AIChatStore(directory: base, readKey: { nil })
+        precondition(restored.room(oldGroup.id)!.usesActions && restored.room(personal.id)!.usesActions)
+        restored.nextScene(personal.id, description: "공연 다음 날")
+        let cut = restored.makeTurn(restored.room(personal.id)!)
+        precondition(cut.afterCut && cut.usesActions && cut.joinedAfter.isEmpty && cut.messages.count == 1)
+        var alone = restored.room(personal.id)!
+        alone.members = [a.id]
+        try restored.storeRoom(alone)
+        let single = restored.room(personal.id)!
+        precondition(!single.isGroup && single.usesActions)
+        print("PASS 개인에서 단체 스토리 전환 / 합류 시점 / 행동 교대·호명·인원 제한 / 장면 전환 / 기존 온라인 방 보존")
     }
 
     @MainActor
@@ -414,8 +481,8 @@ struct AIChatTests {
             precondition(turn.speakers.map(\.id) == [again.id] && turn.playMode == .roleplay)
             let request = try AIGemini.makeRequest(turn, key: "test")
             let body = String(decoding: request.httpBody!, as: UTF8.self)
-            precondition(body.contains("탐정단 동료") && body.contains("각자 다른 장소에서 온라인") && body.contains("비성적인"))
-            precondition(!turn.usesActions && !body.contains("개인 스토리"))
+            precondition(body.contains("탐정단 동료") && body.contains("단체 스토리") && body.contains("비성적인"))
+            precondition(turn.usesActions && !body.contains("개인 스토리") && !body.contains("각자 다른 장소에서 온라인"))
             precondition(!body.contains("친밀도 상한") && !body.contains(AIRomanceLevel.adult.detail))
             var change = AIRoom(members: [again.id], messages: [AIMessage(name: "나", text: "이전 장면", photo: UUID())],
                                 romance: AIRomance(level: .adult))

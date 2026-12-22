@@ -55,7 +55,7 @@ enum AIGemini {
             : "검색은 꺼져 있어. 웹을 봤다고 주장하지 마."
         let style = turn.romance?.instruction(afterCut: turn.afterCut, mode: turn.playMode, isGroup: turn.isGroup) ?? ""
         let medium: String
-        if turn.isGroup {
+        if turn.isGroup && !turn.usesActions {
             medium = """
                 디스코드처럼 각자 다른 장소에서 온라인으로 접속한 단체 채팅방이야. 한 명만 호명돼도 이 설정을 유지해.
                 채팅에 올라온 메시지와 첨부로만 상대의 현재 상황을 알 수 있어. 같은 공간에 있거나 상대를 직접 보고 듣는 것처럼 행동하지 마.
@@ -63,8 +63,16 @@ enum AIGemini {
                 짧은 반응, 농담, 이모지는 각자 말투에 맞게. 사용자 대신 말하지 마. 구체적인 질문에는 충분히 설명해.
                 """
         } else if turn.usesActions {
+            let scene = turn.isGroup ? """
+                사용자와 여러 인물이 같은 장소에서 행동하고 말하는 단체 스토리야. 같은 장면을 순서대로 함께 이어 가.
+                앞사람이 한 말과 움직임에 다음 인물이 반응하게 해. 물건을 건네면 받은 사람이 그 물건을 다루는 식으로 위치와 동작의 순서를 지켜.
+                각 speaker는 자기 행동과 자기 대사만 맡아. 상대방의 반응이나 속마음은 대신 쓰지 말고 끼어들 이유가 없는 인물은 쉬어.
+                joinedAfter는 그 발언 직후 합류한 인물이야. 합류 전 대화를 직접 들은 것처럼 말하지 마. 기존 두 사람의 관계나 추억을 다른 인물에게 옮기지 마.
+                한 명만 지목되어도 같은 장면을 유지해. @호명은 배역 선택이야. 지금 참여 중인 인물만 등장시켜.
+                """ : "둘만의 개인 스토리야."
             medium = """
-                둘만의 개인 스토리야. 장면의 시간과 장소, 둘 사이의 거리와 손에 든 물건이 자연스럽게 이어지도록 해.
+                \(scene)
+                장면의 시간과 장소, 인물 사이의 거리와 손에 든 물건이 자연스럽게 이어지도록 해.
                 매 답장의 action에는 지금 네 인물이 실제로 하는 구체적 동작 하나를 현재형 한 문장으로 써. 괄호는 앱이 붙여.
                 직전 말이나 주변 물건에 반응하는 손짓, 시선, 표정, 움직임으로 감정을 보여 줘. 추상적인 감정 해설과 같은 몸짓의 반복은 피해.
                 text에는 그 순간 인물이 하는 대사만 한두 문장으로 써. 행동을 반복하거나 따옴표, 이름표, 별표를 붙이지 마.
@@ -84,7 +92,7 @@ enum AIGemini {
                 """
         } else {
             let names = turn.members.map { "\($0.name) (\($0.mention))" }.joined(separator: ", ")
-            identity = "단체방 참여 AI는 \(names). 이전 model 발언은 표시된 AI가 한 말이야. 답할 수 있는 id로만 말하고 스스로에게 대답하지 마."
+            identity = "현재 참여 인물은 \(names). 이전 model 발언과 행동은 표시된 인물의 몫이야. 답할 수 있는 id로만 말하고 스스로에게 대답하지 마."
         }
         let instruction = """
             사용자는 \(turn.user). 현재 시각은 \(Date().formatted(date: .complete, time: .shortened)).
@@ -134,8 +142,8 @@ enum AIGemini {
             }
             let speaker = turn.members.first { $0.id == message.author }?.mention ?? message.name
             let photo = message.photo.map { photos.contains($0) ? "첨부" : "생략" } ?? "없음"
-            let row = ["speaker": speaker,
-                       "message": String(message.text.prefix(6000)), "photo": photo]
+            var row = ["speaker": speaker, "message": String(message.text.prefix(6000)), "photo": photo]
+            if let arrivals = turn.joinedAfter[message.id] { row["joinedAfter"] = arrivals.joined(separator: ", ") }
             parts.append(["text": String(decoding: try JSONEncoder().encode(row), as: UTF8.self) + "\n"])
             if let id = message.photo, photos.contains(id) {
                 guard let data = try? Data(contentsOf: AITurn.file(id, at: turn.directory)) else { throw AIChatFailure.photo }
@@ -144,7 +152,15 @@ enum AIGemini {
         }
         switchRole(to: "user")
         let task: String
-        if turn.messages.isEmpty {
+        if turn.isGroup && turn.usesActions {
+            if turn.messages.isEmpty || turn.messages.last?.chapter?.isCut == true {
+                task = "첫 장면에 어울리는 인물부터 행동과 대사로 장면을 열어. 사용자 반응을 지어내지 마."
+            } else if turn.continuing {
+                task = "직전 화자를 제외하고 그 말이나 행동에 다른 인물이 반응하며 한 차례 이어 가."
+            } else {
+                task = "사용자의 마지막 말과 행동에 반응해. 여러 명이 나올 때는 앞 인물의 행동과 대사까지 이어받아 한 장면으로 만들어."
+            }
+        } else if turn.messages.isEmpty {
             task = "이 방의 첫 대화야. 인물의 관심사나 오늘 떠오른 작은 생각으로 먼저 말을 걸어. 사용자가 하지 않은 말이나 함께했던 추억을 지어내지 마."
         } else if turn.messages.last?.chapter?.isCut == true {
             task = "새 장면에서 한 번만 먼저 말을 걸어. 사용자의 반응을 지어내지 마."

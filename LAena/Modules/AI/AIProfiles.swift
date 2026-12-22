@@ -253,11 +253,18 @@ struct AIRoomEditor: View {
 
     private var mode: AIPlayMode { store.playMode(value) }
 
+    private var groupStyle: Binding<AIWritingStyle> {
+        Binding(get: { value.romance?.style ?? .chat }, set: { style in
+            if style == .scene && value.romance == nil { romanceEnabled.wrappedValue = true }
+            value.romance?.style = style
+        })
+    }
+
     private var romanceEnabled: Binding<Bool> {
         Binding(get: { value.romance != nil }, set: { enabled in
             if enabled {
                 previousSearch = value.search
-                value.romance = previousRomance ?? AIRomance()
+                value.romance = previousRomance ?? AIRomance(style: value.isGroup ? .chat : .scene)
                 value.search = false
             } else {
                 previousRomance = value.romance
@@ -272,6 +279,19 @@ struct AIRoomEditor: View {
             Form {
                 Section {
                     TextField("채팅방 이름 (선택)", text: $value.title)
+                }
+                if value.isGroup {
+                    Section {
+                        Picker("대화 방식", selection: groupStyle) {
+                            Text("온라인 채팅").tag(AIWritingStyle.chat)
+                            Text("단체 스토리").tag(AIWritingStyle.scene)
+                        }.pickerStyle(.segmented)
+                    } header: { Text("대화 방식") }
+                    footer: {
+                        Text(value.usesActions
+                             ? "한 공간에서 각자 (행동)과 대사로 장면을 이어 가요. @로 한 명만 부를 수도 있어요."
+                             : "멤버들이 각자 접속해 메시지로만 대화해요.")
+                    }
                 }
                 Section {
                     Button("AI 만들기", systemImage: "person.crop.circle.badge.plus") { create = true }
@@ -297,17 +317,18 @@ struct AIRoomEditor: View {
                     }
                 } header: { Text("참여할 AI \(store.members(value).count)명") }
                 footer: {
-                    Text("한 명을 고르면 1:1, 여러 명은 각자 접속한 온라인 단체 채팅이 됩니다. 초대된 AI는 이 방의 최근 대화와 사진을 참고할 수 있어요.")
-                }
-                Section {
-                    Toggle(isOn: romanceEnabled) {
-                        Label(mode.title, systemImage: mode.symbol + ".fill")
-                    }.tint(.pink)
-                } footer: {
+                    Text("두 명 이상 고르면 온라인 채팅과 단체 스토리를 선택할 수 있어요. 초대된 AI는 이 방의 최근 대화와 사진을 참고할 수 있어요.")
                     if mode == .roleplay, let old = store.room(value.id), old.romance != nil,
                        store.playMode(old) == .romance, old.lastContent != nil {
                         Text("새 멤버와 새 장면에서 시작합니다. 이전 장면의 대화와 사진은 기기에 남아요.")
-                    } else {
+                    }
+                }
+                if !value.isGroup || !value.usesActions {
+                    Section {
+                        Toggle(isOn: romanceEnabled) {
+                            Label(mode.title, systemImage: mode.symbol + ".fill")
+                        }.tint(.pink)
+                    } footer: {
                         Text("관계와 배경을 설정할 수 있어요. 켜면 Google 검색이 꺼지고 원할 때 다시 켤 수 있어요.")
                     }
                 }
@@ -330,7 +351,7 @@ struct AIRoomEditor: View {
                     Text("메시지를 보내거나 대화 이어가기를 누르면 한 번만 요청해요. 검색을 사용하면 별도 비용이 들 수 있어요.")
                 }
             }
-            .navigationTitle(exists ? "참여자 초대 및 방 설정" : "새 채팅")
+            .navigationTitle(exists ? "참여자 초대 및 방 설정" : (value.usesActions ? "새 스토리" : "새 채팅"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("취소") { dismiss() } }

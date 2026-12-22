@@ -13,7 +13,7 @@ struct AIStoryBrowser: View {
             List {
                 Section {
                     Button("AI 직접 만들기", systemImage: "person.crop.circle.badge.plus") { create = true }
-                    Button("여러 명 초대 · 세부 설정", systemImage: "person.2") { custom = true }
+                    Button("단체 스토리 만들기", systemImage: "person.2") { custom = true }
                     ForEach(store.profiles) { person in
                         Button {
                             beginFree(person.id)
@@ -33,7 +33,7 @@ struct AIStoryBrowser: View {
                 } header: {
                     Text("내 AI와 자유롭게 시작하기")
                 } footer: {
-                    Text("한 명을 고르면 대사와 (행동)을 주고받는 개인 스토리가 열려요. 여러 명을 초대하면 각자 온라인에서 대화해요.")
+                    Text("한 명을 고르면 개인 스토리가 열려요. 단체 스토리에서는 여러 인물이 같은 장소에서 서로의 말과 행동에 반응해요.")
                 }
                 Section {
                     DisclosureGroup("시나리오로 시작하기") {
@@ -175,11 +175,7 @@ struct AIRomanceForm: View {
                     Text("“\(value.level.example)”").font(.subheadline.italic()).foregroundStyle(.secondary)
                 }.padding(.vertical, 6)
             }
-            if isGroup {
-                Label("온라인 단체 채팅", systemImage: "bubble.left.and.bubble.right")
-                Text("멤버들이 각자 접속해 메시지로만 대화해요. 한 명만 불러도 행동 묘사는 붙지 않아요.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            } else {
+            if !isGroup {
                 Picker("문체", selection: $value.style) {
                     ForEach(AIWritingStyle.allCases, id: \.self) { style in Text(style.label).tag(style) }
                 }.pickerStyle(.segmented)
@@ -190,7 +186,9 @@ struct AIRomanceForm: View {
                     }.font(.subheadline)
                 }
             }
-        } header: { Text(mode.title) }
+        } header: {
+            if !isGroup || mode == .romance { Text(mode.title) }
+        }
         footer: {
             if mode == .romance {
                 Text("선택한 단계는 이 방의 표현 상한이에요. 관계의 속도는 대화에 따라 달라져요. Gemini가 답할 수 없는 장면은 건너뜁니다.")
@@ -198,9 +196,13 @@ struct AIRomanceForm: View {
         }
 
         Section {
-            field("인물 간의 관계", mode == .romance ? "예) 3개월 전 헤어진 연인" : "예) 같은 팀의 오랜 동료", text: $value.relationship)
+            field("인물 간의 관계", isGroup ? "예) 나와 하루는 소꿉친구, 루카는 하루의 밴드 동료" : (mode == .romance ? "예) 3개월 전 헤어진 연인" : "예) 같은 팀의 오랜 동료"), text: $value.relationship)
             if !isPreview || value.storyID == nil {
-                field(isGroup ? "채팅 배경" : "첫 장면", isGroup ? "예) 합주 시간을 정하는 동아리 단체방" : "예) 마지막 기차가 끊긴 역에서 만났다", text: $value.scene)
+                if isGroup && value.style == .chat {
+                    field("채팅 배경", "예) 합주 시간을 정하는 동아리 단체방", text: $value.scene)
+                } else {
+                    field("첫 장면", isGroup ? "예) 공연을 앞두고 다 같이 연습실에 모였다" : "예) 마지막 기차가 끊긴 역에서 만났다", text: $value.scene)
+                }
             }
             field("내 역할", "호칭, 성격, 상대가 아는 나의 모습", text: $value.role)
             field("지켜 줬으면 하는 선", "예) 내 행동은 내가 정할게", text: $value.boundaries)
@@ -227,7 +229,7 @@ struct AIRomanceMenu: View {
     let edit: () -> Void
     private var mode: AIPlayMode { store.playMode(room) }
     private var transitions: [String] {
-        room.isGroup
+        room.isGroup && !room.usesActions
             ? ["잠시 뒤, 채팅방에 다시 모였다.", "다음 날 아침, 단체방에 첫 알림이 울린다.", "일주일 뒤, 조용했던 채팅방이 다시 활기를 띤다."]
             : ["잠시 뒤, 다시 둘러앉은 자리.", "다음 날 아침, 창가에 햇빛이 비친다.", "일주일 뒤, 기다리던 연락이 온다."]
     }
@@ -249,7 +251,7 @@ struct AIRomanceMenu: View {
                     }
                 }
             }
-            Button(room.isGroup ? "관계와 채팅 배경 설정" : "관계와 문체 설정", systemImage: "slider.horizontal.3", action: edit)
+            Button(room.isGroup ? "대화 방식과 관계 설정" : "관계와 문체 설정", systemImage: "slider.horizontal.3", action: edit)
             if room.lastContent != nil {
                 Menu("장면 넘기기", systemImage: "forward.end") {
                     Section("이전 장면의 기록은 기기에 남고 새 대화에 보내지 않아요.") {

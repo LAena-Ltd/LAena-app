@@ -291,7 +291,7 @@ final class AIChatStore {
             guard let person = participants.first(where: { $0.id == id }) else { return nil }
             let duplicate = participants.contains { $0.id != id && $0.name == person.name }
             let name = duplicate ? "\(person.name) (\(person.mention))" : person.name
-            return .notice(kind, name: name)
+            return .notice(kind, name: name, memberID: id)
         }
         for id in previous where !after.contains(id) {
             if let message = notice(id, .left) { room.messages.append(message) }
@@ -469,7 +469,7 @@ final class AIChatStore {
             } catch AIChatFailure.rejected where turn.romance != nil {
                 guard !Task.isCancelled else { return }
                 // 로컬 장면 구분선이다. 모델 답장이나 읽음으로 표시하지 않고, 자동 재요청도 하지 않는다.
-                let cut = AIMessage(name: "장면 전환", text: turn.isGroup ? "잠시 뒤, 다시 채팅방에 모였다." : "잠시 뒤, 조용히 다시 이야기를 꺼낼 수 있는 순간.",
+                let cut = AIMessage(name: "장면 전환", text: turn.isGroup && !turn.usesActions ? "잠시 뒤, 다시 채팅방에 모였다." : "잠시 뒤, 조용히 다시 이야기를 꺼낼 수 있는 순간.",
                                     chapter: .unavailable)
                 do { try append(cut, to: id) }
                 catch { failures[id] = error.localizedDescription }

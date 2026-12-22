@@ -73,6 +73,7 @@ struct AIRomance: Codable, Equatable, Sendable {
     var storyID: String?
 
     func instruction(afterCut: Bool, mode: AIPlayMode, isGroup: Bool) -> String {
+        let onlineGroup = isGroup && style == .chat
         let relation = relationship.isEmpty
             ? "미리 정한 관계는 없어. 서로의 호감, 친밀도, 과거를 단정하지 말고 실제로 주고받은 말에 맞춰 천천히 발전시켜."
             : relationship
@@ -82,11 +83,11 @@ struct AIRomance: Codable, Equatable, Sendable {
         } else if scene.isEmpty {
             setting = "미리 정한 사건이나 장소로 유도하지 말고 상대가 꺼낸 화제를 따라가."
         } else {
-            setting = isGroup ? "온라인 채팅의 배경으로만 참고해. \(scene)" : "첫 장면: \(scene)"
+            setting = onlineGroup ? "온라인 채팅의 배경으로만 참고해. \(scene)" : "첫 장면: \(scene)"
         }
         let direction = mode == .romance ? """
             모두 성인인 허구의 로맨스야.
-            친밀도 상한 \(level.rawValue)/5 · \(level.title). \(isGroup ? "메시지로 표현하는 호감의 상한이야." : level.detail)
+            친밀도 상한 \(level.rawValue)/5 · \(level.title). \(onlineGroup ? "메시지로 표현하는 호감의 상한이야." : level.detail)
             상한까지 갈 필요는 없어. 현재 장면과 상대가 보인 호감에 맞춰 한 박자씩. 거절하거나 주저하면 바로 물러나고, 낮춘 수위와 경계를 과거 대화나 인물 설정보다 우선해.
             상호 동의하는 성인끼리만 로맨스를 진행해. 표현하기 어려운 부분은 생략하고 자연스럽게 다음 순간의 감정이나 대사로 이어 가.
             """ : "인물의 나이와 세계관에 맞게 자유롭게 역할극을 해. 대화에서 드러나는 목표와 인물 사이의 관계를 따라가."

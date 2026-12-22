@@ -27,6 +27,7 @@ struct AIConversation: View {
     }
     private var group: Bool { room.isGroup }
     private var subtitle: String {
+        if group && room.usesActions { return "단체 스토리 · 나 포함 \(people.count + 1)명" }
         if group { return "단체 채팅 · \(people.count + 1)명 온라인" }
         let handle = people.first?.mention ?? ""
         return room.usesActions ? "\(handle) · 개인 스토리" : handle
@@ -79,7 +80,11 @@ struct AIConversation: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(store.title(room)).font(.headline).lineLimit(1)
                         HStack(spacing: 5) {
-                            if group { Circle().fill(.green).frame(width: 7, height: 7).accessibilityHidden(true) }
+                            if group && room.usesActions {
+                                Image(systemName: "theatermasks.fill").font(.caption).foregroundStyle(AIChatStyle.accent).accessibilityHidden(true)
+                            } else if group {
+                                Circle().fill(.green).frame(width: 7, height: 7).accessibilityHidden(true)
+                            }
                             Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
@@ -105,7 +110,14 @@ struct AIConversation: View {
                     Button("채팅방 사진", systemImage: "photo.on.rectangle") { gallery = true }
                         .disabled(!room.messages.contains { $0.photo != nil })
                     Button("참여자 초대 및 방 설정", systemImage: "person.2") { editRoom(room) }
-                    if room.romance == nil {
+                    if group {
+                        Button(room.usesActions ? "단체 스토리 설정" : "단체 스토리로 전환", systemImage: "theatermasks") {
+                            var draft = room
+                            if draft.romance == nil { draft.romance = AIRomance(); draft.search = false }
+                            draft.romance?.style = .scene
+                            editRoom(draft)
+                        }
+                    } else if room.romance == nil {
                         let mode = store.playMode(room)
                         Button("\(mode.title) 설정", systemImage: mode.symbol) { editRoom(room) }
                     }
@@ -214,7 +226,7 @@ struct AIConversation: View {
                         Button {
                             if caption.hasDirectAPIKey { store.resume(room.id) } else { settings() }
                         } label: {
-                            Label("AI가 먼저 말 걸기", systemImage: "bubble.left.and.text.bubble.right")
+                            Label(group && room.usesActions ? "첫 장면 시작" : "AI가 먼저 말 걸기", systemImage: "bubble.left.and.text.bubble.right")
                                 .font(.subheadline.weight(.medium))
                                 .padding(.horizontal, 18).padding(.vertical, 12)
                                 .background(AIChatStyle.surface, in: Capsule())
@@ -316,7 +328,7 @@ struct AIConversation: View {
                         }
                     }
             }
-            if message.chapter == .opening, room.messages.count == 1, let story {
+            if message.chapter == .opening, !group, room.messages.count == 1, let story {
                 VStack(spacing: 8) {
                     ForEach(story.choices, id: \.self) { choice in
                         suggestion(choice, icon: "arrow.turn.down.right")
@@ -371,7 +383,7 @@ struct AIConversation: View {
             } else if let last = room.lastContent, last.mine && !last.read {
                 Button("다시 답장 받기", systemImage: "arrow.clockwise") { store.resume(room.id) }.font(.footnote)
             } else if let last = room.lastContent, store.canResume(room) && !focused && !ready {
-                Button(last.chapter?.isCut == true ? "새 장면 시작" : "다른 멤버에게 넘기기",
+                Button(last.chapter?.isCut == true ? "새 장면 시작" : (room.usesActions ? "다른 인물로 이어가기" : "다른 멤버에게 넘기기"),
                        systemImage: "arrow.turn.up.right") {
                     if caption.hasDirectAPIKey { store.resume(room.id) } else { settings() }
                 }.font(.footnote.weight(.medium))

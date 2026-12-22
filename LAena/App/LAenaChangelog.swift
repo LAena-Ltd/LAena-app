@@ -21,6 +21,10 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.7.5", date: "2026년 12월 20일", changes: [
+            .init(kind: .new, module: .ai, text: "‘스토리’에서 단체 스토리를 만들거나 개인 스토리에 AI를 초대해 보세요. 같은 공간에서 각자 행동하고 앞사람의 말과 움직임에 반응해요."),
+            .init(kind: .improved, module: .ai, text: "기존 단체방은 온라인 채팅으로 유지돼요. 방 설정에서 ‘단체 스토리’로 바꿀 수 있고, @로 한 명을 지목해도 같은 장면이 이어져요."),
+        ]),
         LAenaRelease(version: "1.7.4", date: "2026년 12월 20일", changes: [
             .init(kind: .new, module: .ai, text: "AI를 초대하거나 내보내면 채팅에 이름과 함께 안내가 남아요. 참여자 목록에서 AI를 길게 눌러 이 방에서만 내보낼 수 있어요."),
         ]),
