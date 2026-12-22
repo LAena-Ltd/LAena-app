@@ -11,6 +11,37 @@ struct LAenaRootView: View {
     @State private var showWhatsNew = false
 
     var body: some View {
+        // AI는 별도의 대화 목록을 사용한다. 다른 탭의 상태는 유지하고 외부 사이드바만 감춘다.
+        ZStack {
+            modules
+                .opacity(router.tab == .ai ? 0 : 1)
+                .allowsHitTesting(router.tab != .ai)
+                .accessibilityHidden(router.tab == .ai)
+            if router.tab == .ai { AIChatRoot() }
+        }
+        .onChange(of: discordAlt.requestedChannel) { _, id in
+            // 디스코드 알림을 누르면 Discord Alt 탭으로
+            if id != nil { router.tab = .discordAlt }
+        }
+        .onChange(of: router.tab) { old, _ in
+            // 갤러리에서 다른 탭으로 옮기면 다시 잠금 (설정에서 끌 수 있음)
+            if old == .gallery, galleryLock.lockOnLeave { galleryLock.lock() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // 홈으로 나가거나 화면이 꺼지면 갤러리 잠금
+            if phase == .background { galleryLock.lock() }
+        }
+        .onAppear {
+            if LAenaChangelog.shouldShow(seen: seenVersion) { showWhatsNew = true }
+        }
+        .sheet(isPresented: $showWhatsNew, onDismiss: {
+            seenVersion = LAenaChangelog.currentVersion
+        }) {
+            LAenaWhatsNewView(asSheet: true)
+        }
+    }
+
+    @ViewBuilder private var modules: some View {
         @Bindable var router = router
 
         TabView(selection: $router.tab) {
@@ -37,7 +68,7 @@ struct LAenaRootView: View {
             }
 
             Tab(LAenaModule.ai.name, systemImage: LAenaModule.ai.symbol, value: LAenaTab.ai) {
-                AIChatRoot()
+                Color.clear
             }
 
             Tab(LAenaModule.python.name, systemImage: LAenaModule.python.symbol, value: LAenaTab.python) {
@@ -52,26 +83,6 @@ struct LAenaRootView: View {
         .tabViewSidebarHeader {
             LAenaLockup(height: 24)
                 .padding(.vertical, 6)
-        }
-        .onChange(of: discordAlt.requestedChannel) { _, id in
-            // 디스코드 알림을 누르면 Discord Alt 탭으로
-            if id != nil { router.tab = .discordAlt }
-        }
-        .onChange(of: router.tab) { old, _ in
-            // 갤러리에서 다른 탭으로 옮기면 다시 잠금 (설정에서 끌 수 있음)
-            if old == .gallery, galleryLock.lockOnLeave { galleryLock.lock() }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            // 홈으로 나가거나 화면이 꺼지면 갤러리 잠금
-            if phase == .background { galleryLock.lock() }
-        }
-        .onAppear {
-            if LAenaChangelog.shouldShow(seen: seenVersion) { showWhatsNew = true }
-        }
-        .sheet(isPresented: $showWhatsNew, onDismiss: {
-            seenVersion = LAenaChangelog.currentVersion
-        }) {
-            LAenaWhatsNewView(asSheet: true)
         }
     }
 }

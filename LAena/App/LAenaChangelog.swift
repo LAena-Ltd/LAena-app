@@ -21,6 +21,10 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.7.2", date: "2026년 12월 19일", changes: [
+            .init(kind: .fixed, module: .ai, text: "1:1에서 AI는 답한 뒤 내 메시지를 기다려요. 단체 대화를 이어갈 때는 직전 화자를 제외해요."),
+            .init(kind: .improved, module: .ai, text: "대화 목록을 하나로 합치고 메시지는 시간순으로 왼쪽에 정렬했어요. 왼쪽 위 ‘LAena AI’에서 다른 앱으로 이동하거나 화면 모드를 바꿀 수 있어요."),
+        ]),
         LAenaRelease(version: "1.7.1", date: "2026년 12월 19일", changes: [
             .init(kind: .new, module: .ai, text: "캐릭터별 장기기억이 기본으로 켜졌어요. 캐릭터가 다른 방에서도 약속과 취향, 함께한 일, 관계 변화를 떠올려요. 단체방에는 모두가 함께 들은 자동 기억만 가져와요."),
             .init(kind: .new, module: .ai, text: "‘기억’에서 호감도를 확인하고 기억을 수정하거나 지우세요. 전체, AI별, 방별로 장기기억을 끌 수 있어요. 켜 두면 관련 기억이 Gemini 요청에 포함돼요."),

@@ -100,6 +100,8 @@ struct AIChatTests {
         try await Task.sleep(for: .milliseconds(1200))
         let resumed = await mock.turns
         precondition(resumed.count == 2 && resumed.last!.continuing)
+        precondition(!resumed[1].speakers.contains { $0.id == messages[2].author })
+        precondition(app.room(id)!.messages.last?.author != messages[2].author)
         precondition(app.send("취소", photo: nil, to: id))
         try await Task.sleep(for: .milliseconds(620))
         app.stop(id)
@@ -230,6 +232,23 @@ struct AIChatTests {
         precondition(raw.contains("먼저 말을 걸어") && raw.contains("팀장님") && raw.contains("마실 거부터 고르자"))
         precondition(!raw.contains("서로 호감을 느끼는 사이") && !raw.contains("마지막 사용자 메시지에 답장해"))
         precondition(store.room(personal)?.messages.count == 1 && store.room(personal)?.messages.first?.author == own.id)
+        // 첫마디를 보낸 AI가 '장면 이어가기'로 자기 말에 답하던 경로.
+        let direct = store.room(personal)!
+        precondition(!store.canResume(direct) && store.makeTurn(direct).speakers.isEmpty)
+        store.resume(personal)
+        precondition(store.typing[personal] == nil)
+        var conversation = direct
+        conversation.messages.append(AIMessage(name: "나", text: "안녕, 이제 끝났어?"))
+        let followUp = try AIGemini.makeRequest(store.makeTurn(conversation), key: "test")
+        let body = try JSONSerialization.jsonObject(with: followUp.httpBody!) as! [String: Any]
+        let contents = body["contents"] as! [[String: Any]]
+        precondition(contents.compactMap { $0["role"] as? String } == ["user", "model", "user"])
+        let modelParts = contents[1]["parts"] as! [[String: String]]
+        precondition(modelParts[0]["text"]!.contains("좋아!") && !modelParts[0]["text"]!.contains("이제 끝났어"))
+        let scene = AIMessage(name: "장면 전환", text: "다음 날", chapter: .transition)
+        conversation.messages.append(scene)
+        precondition(store.canResume(conversation) && store.makeTurn(conversation).speakers.count == 1)
+        print("PASS 1:1 자문자답 차단 / 실제 화자 분리 / 장면 전환 / 단체방 화자 교대")
         let story = AIRomanceStory.all[0]
         let fixed = try store.beginStory(story, settings: story.settings)
         let free = try store.freeChat(with: store.room(fixed)!.members[0], romance: true)

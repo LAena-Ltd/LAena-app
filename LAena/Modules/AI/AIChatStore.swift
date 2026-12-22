@@ -376,8 +376,15 @@ final class AIChatStore {
         return true
     }
 
+    func canResume(_ room: AIRoom) -> Bool {
+        guard let last = room.messages.last else { return true }
+        if last.chapter?.isCut == true { return true }
+        if last.mine { return !last.read }
+        return members(room).count > 1
+    }
+
     func resume(_ id: UUID) {
-        guard jobs[id] == nil, room(id) != nil else { return }
+        guard jobs[id] == nil, let room = room(id), canResume(room) else { return }
         guard let key = readKey(), !key.isEmpty else { alert = AIChatFailure.key.localizedDescription; return }
         start(id, key: key)
     }
@@ -414,11 +421,14 @@ final class AIChatStore {
                 try await Task.sleep(for: .milliseconds(450))
                 let response = try await transport(turn, key)
                 try Task.checkCancellation()
-                for (offset, reply) in response.replies.enumerated() {
+                var remaining = Set(turn.speakers.map(\.id))
+                let replies = response.replies.filter { remaining.remove($0.profile.id) != nil }.prefix(turn.limit)
+                guard !replies.isEmpty else { throw AIChatFailure.empty }
+                for (offset, reply) in replies.enumerated() {
                     typing[id] = reply.profile.name
                     try await Task.sleep(for: .milliseconds(min(1400, 300 + reply.text.count * 16)))
                     try Task.checkCancellation()
-                    let sources = offset == response.replies.count - 1 ? response.references : nil
+                    let sources = offset == replies.count - 1 ? response.references : nil
                     try append(AIMessage(author: reply.profile.id, name: reply.profile.name,
                                          text: reply.text, references: sources), to: id,
                                turn: turn, note: reply.note, first: offset == 0)

@@ -9,14 +9,15 @@ enum AIChatStyle {
         })
     }
 
-    static let rail = adaptive(0x24243B, 0x13141F)
-    static let sidebar = adaptive(0xF8F9FD, 0x1C1D2B)
-    static let canvas = adaptive(0xE9ECF8, 0x222436)
-    static let surface = adaptive(0xFFFFFF, 0x33364A)
-    static let input = adaptive(0xEDF0F7, 0x292B3E)
-    static let selected = adaptive(0xE6E5FF, 0x393956)
-    static let accent = adaptive(0x5947DA, 0xB6ADFF)
-    static let yellow = Color(red: 1, green: 0.864, blue: 0.335)
+    static let sidebar = adaptive(0xF2F3F5, 0x202126)
+    static let canvas = adaptive(0xFFFFFF, 0x292A30)
+    static let surface = adaptive(0xE7E9ED, 0x393B43)
+    static let input = adaptive(0xE8EAEE, 0x373941)
+    static let selected = adaptive(0xDFE1E8, 0x393B44)
+    static let accent = adaptive(0x4854CD, 0xA9B2FF)
+    static let brand = Color(red: 0.34, green: 0.39, blue: 0.93)
+    static let author = adaptive(0x136E60, 0x75DDC6)
+    static let bottom = adaptive(0xE9EBEF, 0x191A1E)
     static let line = Color.primary.opacity(0.08)
 }
 
@@ -39,5 +40,17 @@ struct AIIconButton: View {
                 .foregroundStyle(active ? AIChatStyle.accent : Color.primary.opacity(0.78))
                 .frame(width: 40, height: 42).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(title).help(title)
+    }
+}
+
+struct AIMyAvatar: View {
+    var size: CGFloat = 38
+    var body: some View {
+        Circle().fill(AIChatStyle.brand)
+            .frame(width: size, height: size)
+            .overlay {
+                Image(systemName: "person.fill").font(.system(size: size * 0.52)).foregroundStyle(.white)
+            }
+            .accessibilityHidden(true)
     }
 }

@@ -2,6 +2,11 @@ import SwiftUI
 
 struct AIChatRoot: View {
     @Environment(AIChatStore.self) private var store
+    @Environment(LAenaRouter.self) private var router
+    @AppStorage("ai.username") private var username = ""
+    @AppStorage("ai.chatAppearance") private var theme: LAenaAppearance = .system
+    @Environment(\.colorScheme) private var parentScheme
+    @State private var collapsed = false
     @Environment(GalleryCaptionClient.self) private var caption
     private enum Filter: String, CaseIterable {
         case all = "전체", direct = "1:1", group = "단체", role = "역할극"
@@ -37,21 +42,18 @@ struct AIChatRoot: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let wide = geometry.size.width >= 780
+            let wide = geometry.size.width >= 736
             HStack(spacing: 0) {
-                if wide || !showRoom {
-                    HStack(spacing: 0) {
-                        rail
-                        sidebar
-                    }
-                    .frame(width: wide ? min(422, max(346, geometry.size.width * 0.37)) : nil)
+                if wide ? (!collapsed || selection == nil) : !showRoom {
+                    sidebar.frame(width: wide ? min(322, max(265, geometry.size.width * 0.255)) : nil)
                     if wide { Divider() }
                 }
                 if wide || showRoom {
                     if let selection, let room = store.room(selection) {
                         AIConversation(room: room, editProfile: { editor = $0 }, editRoom: { roomEditor = $0 },
-                                       settings: { settings = true }, compact: !wide, back: { showRoom = false })
-                            .id(selection)
+                                       settings: { settings = true }, compact: !wide, collapsed: collapsed, back: {
+                            if wide { collapsed.toggle() } else { showRoom = false }
+                        }).id(selection)
                     } else {
                         ContentUnavailableView {
                             Label("누구와 이야기할까요?", systemImage: "bubble.left.and.text.bubble.right.fill")
@@ -70,6 +72,7 @@ struct AIChatRoot: View {
             }
         }
         .tint(AIChatStyle.accent)
+        .environment(\.colorScheme, theme.colorScheme ?? parentScheme)
         .onChange(of: selection) { _, id in if let id { lastRoom = id.uuidString } }
         .sheet(isPresented: $stories) { AIStoryBrowser(open: open) }
         .onChange(of: store.rooms.map(\.id)) { _, ids in
@@ -98,106 +101,117 @@ struct AIChatRoot: View {
         } message: { Text(store.alert ?? "") }
     }
 
-    private var rail: some View {
-        ScrollView {
-            VStack(spacing: 10) {
-                railButton("채팅", "bubble.left.and.bubble.right.fill", selected: !friends) {
-                    friends = false; query = ""; filter = .all
+    private var appMenu: some View {
+        Menu {
+            Button("LAena 홈", systemImage: "house") { router.tab = .home }
+            ForEach(LAenaModule.all.filter { $0.tab != .ai }) { module in
+                Button(module.name, systemImage: module.symbol) { router.open(module) }
+            }
+            Button("LAena 설정", systemImage: "gearshape") { router.tab = .settings }
+            Section {
+                Picker("AI 화면", selection: $theme) {
+                    Text("앱 설정 따름").tag(LAenaAppearance.system)
+                    Text("다크").tag(LAenaAppearance.dark)
+                    Text("라이트").tag(LAenaAppearance.light)
                 }
-                railButton("친구", "person.2.fill", selected: friends) {
-                    friends = true; query = ""
-                }
-                Capsule().fill(.white.opacity(0.14)).frame(width: 28, height: 1).padding(.vertical, 4)
-                railButton("스토리", "heart.fill", color: .pink) { stories = true }
-                railButton("캐릭터", "rectangle.stack.person.crop.fill", color: .cyan) { characters = true }
-                railButton("기억", "brain.head.profile", color: Color(red: 0.77, green: 0.7, blue: 1)) { memory = true }
-                railButton("만들기", "plus") { editor = AIProfile() }
-            }.padding(.top, 13)
-        }
-        .scrollIndicators(.hidden)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 6) {
-                railButton("관리", "slider.horizontal.3") { managing = true }
-                railButton("설정", "gearshape.fill") { settings = true }
-            }.padding(.vertical, 10).background(AIChatStyle.rail)
-        }
-        .frame(width: 72)
-        .background(AIChatStyle.rail.ignoresSafeArea())
-    }
-
-    private func railButton(_ title: String, _ icon: String, selected: Bool = false,
-                            color: Color = .white, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(selected ? .black : color.opacity(0.9))
-                    .frame(width: 44, height: 44)
-                    .background(selected ? AIChatStyle.yellow : Color.white.opacity(0.075),
-                                in: RoundedRectangle(cornerRadius: selected ? 15 : 22))
-                Text(title).font(.caption2.weight(.semibold))
-                    .foregroundStyle(selected ? AIChatStyle.yellow : Color.white.opacity(0.78))
-            }.frame(width: 72).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "square.grid.2x2.fill").foregroundStyle(AIChatStyle.accent)
+                Text("LAena AI").font(.system(.headline, design: .rounded, weight: .bold)).foregroundStyle(.primary)
+                Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(.secondary)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel("LAena 앱 전환 및 화면 모드")
     }
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    Text(friends ? "AI 친구" : "채팅").font(.title2.bold())
-                    Text("\(friends ? store.profiles.count : rooms.count)")
-                        .font(.subheadline.bold()).foregroundStyle(AIChatStyle.accent)
-                    Spacer()
-                    Button {
-                        if friends { editor = AIProfile() } else { roomEditor = AIRoom(members: []) }
-                    } label: {
-                        Image(systemName: friends ? "person.badge.plus" : "square.and.pencil")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(AIChatStyle.accent)
-                            .frame(width: 38, height: 38)
-                            .background(AIChatStyle.selected, in: Circle())
-                    }.buttonStyle(.plain).accessibilityLabel(friends ? "AI 만들기" : "새 채팅")
+            HStack {
+                appMenu
+                Spacer()
+                Menu {
+                    Button("새 채팅", systemImage: "square.and.pencil") { roomEditor = AIRoom(members: []) }
+                    Button("AI 만들기", systemImage: "person.badge.plus") { editor = AIProfile() }
+                } label: {
+                    Image(systemName: "square.and.pencil").font(.title3).foregroundStyle(.primary)
+                        .frame(width: 40, height: 44)
+                }.accessibilityLabel("새 채팅 또는 AI 만들기")
+            }.padding(.leading, 17).padding(.trailing, 8).frame(height: 60)
+            Divider()
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField(friends ? "이름 또는 계정 검색" : "친구나 메시지 찾기", text: $query)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                if !query.isEmpty {
+                    Button("검색 초기화", systemImage: "xmark.circle.fill") { query = "" }.labelStyle(.iconOnly)
                 }
-                HStack(spacing: 9) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(friends ? "이름 또는 계정 검색" : "채팅방, 친구, 메시지 검색", text: $query)
-                        .autocorrectionDisabled().textInputAutocapitalization(.never)
-                    if !query.isEmpty {
-                        Button("검색 초기화", systemImage: "xmark.circle.fill") { query = "" }.labelStyle(.iconOnly)
-                    }
-                }.font(.subheadline).padding(.horizontal, 12).frame(minHeight: 41)
-                    .background(AIChatStyle.input, in: RoundedRectangle(cornerRadius: 13))
-                if !friends {
-                    HStack(spacing: 4) {
-                        ForEach(Filter.allCases, id: \.self) { item in
-                            Button {
-                                filter = item
-                            } label: {
-                                Text(item.rawValue).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                                    .foregroundStyle(filter == item ? AIChatStyle.accent : .secondary)
-                                    .frame(maxWidth: .infinity, minHeight: 34)
-                                    .background(filter == item ? AIChatStyle.selected : .clear, in: Capsule())
-                                    .contentShape(Capsule())
-                            }.buttonStyle(.plain).accessibilityAddTraits(filter == item ? .isSelected : [])
+            }.font(.subheadline).padding(.horizontal, 12).frame(minHeight: 38)
+                .background(AIChatStyle.line, in: RoundedRectangle(cornerRadius: 9))
+                .padding(.horizontal, 12).padding(.top, 13)
+            HStack(spacing: 0) {
+                shortcut(friends ? "채팅" : "친구", friends ? "bubble.left.and.bubble.right.fill" : "person.2.fill") {
+                    friends.toggle(); query = ""
+                }
+                shortcut("캐릭터", "rectangle.stack.person.crop.fill") { characters = true }
+                shortcut("스토리", "heart.fill") { stories = true }
+                shortcut("기억", "brain.head.profile") { memory = true }
+            }.padding(.horizontal, 7).padding(.vertical, 10)
+            Divider().padding(.horizontal, 13)
+            HStack(spacing: 6) {
+                if friends {
+                    Button { friends = false; query = "" } label: {
+                        Label("친구", systemImage: "chevron.left")
+                    }.buttonStyle(.plain)
+                } else {
+                    Menu {
+                        Picker("채팅 필터", selection: $filter) {
+                            ForEach(Filter.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
                         }
-                    }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(filter == .all ? "전체 대화" : "\(filter.rawValue) 대화")
+                            Image(systemName: "chevron.down").font(.caption2.bold())
+                        }
+                    }.buttonStyle(.plain)
                 }
-            }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 12)
+                Text("\(friends ? store.profiles.count : rooms.count)").font(.caption.monospacedDigit())
+                Spacer()
+                AIIconButton(friends ? "AI 만들기" : "새 채팅", "plus") {
+                    if friends { editor = AIProfile() } else { roomEditor = AIRoom(members: []) }
+                }
+            }.font(.subheadline.bold()).foregroundStyle(.secondary)
+                .padding(.leading, 17).padding(.trailing, 6).padding(.top, 3)
             List {
                 if friends { friendList } else { roomList }
             }
             .listStyle(.plain).scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
-            if !caption.hasDirectAPIKey {
+            HStack(spacing: 4) {
                 Button { settings = true } label: {
-                    HStack {
-                        Label("Google API 키 설정", systemImage: "key.fill")
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption)
-                    }.font(.subheadline.weight(.medium)).padding(16).contentShape(Rectangle())
-                }.overlay(alignment: .top) { Divider() }
-            }
+                    HStack(spacing: 9) {
+                        AIMyAvatar(size: 34)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(username.isEmpty ? "나" : username).font(.subheadline.bold()).lineLimit(1)
+                            Text(caption.hasDirectAPIKey ? "내 프로필" : "API 키 설정").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }.buttonStyle(.plain)
+                Spacer(minLength: 2)
+                AIIconButton("기본 캐릭터 관리", "slider.horizontal.3") { managing = true }
+                AIIconButton("AI 설정", "gearshape.fill") { settings = true }
+            }.padding(.leading, 15).padding(.trailing, 9).padding(.vertical, 10)
+                .background(AIChatStyle.bottom.ignoresSafeArea(edges: .bottom))
         }.frame(maxWidth: .infinity).background(AIChatStyle.sidebar.ignoresSafeArea())
+    }
+
+    private func shortcut(_ name: String, _ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 17, weight: .medium)).frame(height: 21)
+                Text(name).font(.caption.weight(.medium)).lineLimit(1)
+            }.foregroundStyle(Color.primary.opacity(0.78)).frame(maxWidth: .infinity, minHeight: 52)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     @ViewBuilder private var friendList: some View {
@@ -208,7 +222,7 @@ struct AIChatRoot: View {
             HStack(spacing: 10) {
                 Button { openDirect(p.id) } label: {
                     HStack(spacing: 11) {
-                        AIAvatar(profile: p, size: 48)
+                        AIAvatar(profile: p, size: 40)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(p.name).font(.headline).lineLimit(1)
                             Text(p.mention).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -234,8 +248,8 @@ struct AIChatRoot: View {
         ForEach(rooms) { room in
             Button { open(room.id) } label: {
                 AIRoomRow(room: room)
-                    .padding(.horizontal, 11).padding(.vertical, 7)
-                    .background(selection == room.id ? AIChatStyle.selected : .clear, in: RoundedRectangle(cornerRadius: 16))
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(selection == room.id ? AIChatStyle.selected : .clear, in: RoundedRectangle(cornerRadius: 10))
                     .contentShape(Rectangle())
             }.buttonStyle(.plain)
             .contextMenu {
@@ -245,7 +259,7 @@ struct AIChatRoot: View {
             .swipeActions {
                 Button("삭제", systemImage: "trash", role: .destructive) { removing = room }
             }
-            .listRowInsets(EdgeInsets(top: 2, leading: 9, bottom: 2, trailing: 9))
+            .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
             .listRowBackground(Color.clear).listRowSeparator(.hidden)
         }
         if rooms.isEmpty {
@@ -285,13 +299,13 @@ private struct AIRoomRow: View {
 
     var body: some View {
         HStack(spacing: 11) {
-            AIGroupAvatar(people: store.members(room), size: 46)
+            AIGroupAvatar(people: store.members(room), size: 40)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
                     if room.romance != nil {
                         Image(systemName: store.playMode(room).symbol + ".fill").font(.caption2).foregroundStyle(.pink)
                     }
-                    Text(store.title(room)).font(.system(.body, weight: .semibold)).lineLimit(1)
+                    Text(store.title(room)).font(.system(.subheadline, weight: .semibold)).lineLimit(1)
                     if let person = store.members(room).first, room.members.count == 1,
                        store.profiles.contains(where: { $0.id != person.id && $0.name == person.name }) {
                         Text(person.mention).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -314,6 +328,6 @@ private struct AIRoomRow: View {
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-        }.padding(.vertical, 6)
+        }.padding(.vertical, 4)
     }
 }

@@ -156,7 +156,12 @@ struct AITurn: Sendable {
             !$0.isLetter && !$0.isNumber && $0 != "@" && $0 != "_"
         }.map(String.init))
         let addressed = continuing ? [] : members.filter { tokens.contains($0.mention.lowercased()) }
-        speakers = addressed.isEmpty ? members : addressed
+        if continuing, let last = messages.last?.author {
+            // '이어가기'는 직전 화자가 아닌 다른 멤버에게만 넘긴다.
+            speakers = members.filter { $0.id != last }
+        } else {
+            speakers = addressed.isEmpty ? members : addressed
+        }
         limit = min(max(1, room.limit), 3, speakers.count)
     }
 

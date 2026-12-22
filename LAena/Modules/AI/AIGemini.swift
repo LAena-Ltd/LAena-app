@@ -55,8 +55,20 @@ enum AIGemini {
             """
         let scope = turn.playMode == .roleplay
             ? "미성년 인물이 참여 중이야. 연령에 맞게 비성적인 대화와 장면을 유지해." : ""
+        let identity: String
+        if turn.members.count == 1, let person = turn.speakers.first {
+            identity = """
+                1:1 대화야. 너는 \(person.name) (\(person.mention))이고 상대는 사용자 한 명뿐이야.
+                model 기록은 네가 이미 보낸 말이야. 자기 질문에 답하거나 자신을 상대방처럼 부르지 마.
+                사용자 역할이나 다른 인물의 대사를 쓰지 말고 한 번만 말한 뒤 기다려. 여러 명에게 인사하지 마.
+                """
+        } else {
+            let names = turn.members.map { "\($0.name) (\($0.mention))" }.joined(separator: ", ")
+            identity = "단체방 참여 AI는 \(names). 이전 model 발언은 표시된 AI가 한 말이야. 답할 수 있는 id로만 말하고 스스로에게 대답하지 마."
+        }
         let instruction = """
             지금은 메신저 채팅방이야. 사용자는 \(turn.user). 현재 시각은 \(Date().formatted(date: .complete, time: .shortened)).
+            \(identity)
             \(rule)
             각자의 말투와 설정을 지키고 상대의 언어로 자연스럽게 대화해. 기본은 한국어.
             \(style)
@@ -71,9 +83,20 @@ enum AIGemini {
             이번에 답할 수 있는 프로필 목록
             \(roster)
             """
-        // 단일 요청 안에 발화자가 명시된 대화록과 최근 사진 두 장을 순서대로 넣는다.
+        // AI 대사와 사용자 입력을 별도 턴으로 보낸다. 연속된 같은 역할은 한 턴에 묶는다.
+        var contents: [[String: Any]] = []
+        var role = "user"
         let photos = Set(turn.messages.compactMap(\.photo).suffix(2))
         var parts: [[String: Any]] = []
+        func switchRole(to next: String) {
+            guard next != role else { return }
+            if contents.isEmpty && parts.isEmpty {
+                parts.append(["text": "이전 대화 기록 시작. 다음 발언은 AI가 보냈어."])
+            }
+            contents.append(["role": role, "parts": parts])
+            role = next
+            parts = []
+        }
         var recall: [String: AIMemoryContext.Recall] = [:]
         for speaker in turn.speakers {
             if let value = turn.memory.recalls[speaker.id] { recall[speaker.handle] = value }
@@ -83,13 +106,14 @@ enum AIGemini {
             parts.append(["text": "회상 자료 (id별) · \(json)\n"])
         }
         for message in turn.messages {
+            switchRole(to: message.author == nil ? "user" : "model")
             if message.chapter?.isCut == true {
                 parts.append(["text": "새로운 장면 · \(message.text)\n"])
                 continue
             }
             let speaker = turn.members.first { $0.id == message.author }?.mention ?? message.name
             let photo = message.photo.map { photos.contains($0) ? "첨부" : "생략" } ?? "없음"
-            let row = ["role": message.mine ? "user" : "ai", "speaker": speaker,
+            let row = ["speaker": speaker,
                        "message": String(message.text.prefix(6000)), "photo": photo]
             parts.append(["text": String(decoding: try JSONEncoder().encode(row), as: UTF8.self) + "\n"])
             if let id = message.photo, photos.contains(id) {
@@ -97,11 +121,19 @@ enum AIGemini {
                 parts.append(["inlineData": ["mimeType": "image/jpeg", "data": data.base64EncodedString()]])
             }
         }
-        let continuation = turn.romance == nil ? "사용자가 AI끼리 위 대화를 한 차례 더 이어가길 원해."
-            : "사용자 대신 말하지 말고, 등장인물의 입장에서 현재 장면을 한 박자 더 이어 가."
-        let opening = "이 방의 첫 대화야. 이전 기억이 있으면 이어도 돼. 인물의 관심사나 오늘 떠오른 작은 생각으로 먼저 말을 걸어. 자기소개나 정형화된 질문, 사용자가 하지 않은 말이나 함께했던 추억을 지어내지 마."
-        let task = turn.messages.isEmpty ? opening : (turn.continuing ? continuation : "마지막 사용자 메시지에 답장해.")
+        switchRole(to: "user")
+        let task: String
+        if turn.messages.isEmpty {
+            task = "이 방의 첫 대화야. 인물의 관심사나 오늘 떠오른 작은 생각으로 먼저 말을 걸어. 사용자가 하지 않은 말이나 함께했던 추억을 지어내지 마."
+        } else if turn.messages.last?.chapter?.isCut == true {
+            task = "새 장면에서 한 번만 먼저 말을 걸어. 사용자의 반응을 지어내지 마."
+        } else if turn.continuing {
+            task = "단체방에서 직전 화자를 제외하고 다른 참여자가 한 차례 이어가. 사용자 대신 말하지 마."
+        } else {
+            task = "마지막 사용자 메시지에 답장해."
+        }
         parts.append(["text": task])
+        contents.append(["role": role, "parts": parts])
         var config: [String: Any] = ["maxOutputTokens": 4096]
         if group || collect {
             var fields: [String: Any] = [
@@ -120,7 +152,7 @@ enum AIGemini {
             config["responseJsonSchema"] = ["type": "array", "items": item, "minItems": 1, "maxItems": turn.limit] as [String: Any]
         }
         var body: [String: Any] = ["systemInstruction": ["parts": [["text": instruction]]],
-                                  "contents": [["role": "user", "parts": parts]], "generationConfig": config]
+                                  "contents": contents, "generationConfig": config]
         if turn.search { body["tools"] = [["googleSearch": [String: Any]()]] }
         let base = URL(string: "https://generativelanguage.googleapis.com")!
         var request = URLRequest(url: base.appending(path: "v1beta/models/\(turn.model):generateContent"), timeoutInterval: 90)
