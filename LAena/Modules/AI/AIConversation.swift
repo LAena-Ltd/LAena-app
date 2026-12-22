@@ -7,6 +7,11 @@ struct AIConversation: View {
     let editProfile: (AIProfile) -> Void
     let editRoom: (AIRoom) -> Void
     let settings: () -> Void
+    let compact: Bool
+    let back: () -> Void
+
+    @State private var showMembers = false
+    @State private var afterMemberSheet: (() -> Void)?
 
     @State private var text = ""
     @State private var photo: Data?
@@ -23,69 +28,145 @@ struct AIConversation: View {
     private var ready: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || photo != nil }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if room.messages.isEmpty {
-                introduction
-            } else {
-                history
-            }
-            composer
-        }
-        .background(Color(uiColor: .secondarySystemBackground).ignoresSafeArea())
-        .navigationTitle(store.title(room))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Button { editRoom(room) } label: {
-                    VStack(spacing: 1) {
-                        Text(store.title(room)).font(.headline).lineLimit(1).foregroundStyle(.primary)
-                        Text(group ? "나와 AI \(people.count)명" : (people.first?.mention ?? ""))
-                            .font(.caption2).foregroundStyle(.secondary)
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                header
+                Divider()
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        if room.messages.isEmpty { introduction } else { history }
+                        composer
+                    }.frame(maxWidth: .infinity)
+                    if geometry.size.width >= 820 && showMembers {
+                        Divider()
+                        membersPanel(inSheet: false).frame(width: 248)
                     }
-                }.buttonStyle(.plain)
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
-                if let romance = room.romance {
-                    AIRomanceMenu(room: room, options: romance) { editRoom(room) }
-                } else {
-                    Button("참여자 초대", systemImage: "person.badge.plus") { editRoom(room) }
                 }
-                Menu {
-                    Section("참여자 프로필") {
-                        ForEach(people) { p in
-                            Button("\(p.name)  \(p.mention)", systemImage: "person.crop.circle") { editProfile(p) }
-                        }
-                    }
-                    Section {
-                        Button("채팅방 사진", systemImage: "photo.on.rectangle") { gallery = true }
-                            .disabled(!room.messages.contains { $0.photo != nil })
-                        Button("참여자 초대 및 방 설정", systemImage: "person.2") { editRoom(room) }
-                        if room.romance == nil {
-                            let mode = store.playMode(room)
-                            Button("\(mode.title) 설정", systemImage: mode.symbol) { editRoom(room) }
-                        }
-                        Button("AI 설정", systemImage: "gearshape") { settings() }
-                    }
-                } label: { Image(systemName: "ellipsis.circle") }
-                .accessibilityLabel("채팅방 메뉴")
+            }
+            .background(AIChatStyle.canvas.ignoresSafeArea())
+            .sheet(isPresented: Binding(get: { geometry.size.width < 820 && showMembers },
+                                        set: { if !$0 { showMembers = false } }), onDismiss: {
+                let action = afterMemberSheet
+                afterMemberSheet = nil
+                action?()
+            }) {
+                membersPanel(inSheet: true).presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
             }
         }
         .fullScreenCover(item: $viewer) { AIPhotoViewer(photo: $0) }
         .sheet(isPresented: $gallery) { AIPhotoGrid(room: room) }
     }
 
+    private var header: some View {
+        HStack(spacing: 2) {
+            if compact { AIIconButton("채팅 목록", "chevron.left", action: back) }
+            Button { editRoom(room) } label: {
+                HStack(spacing: 11) {
+                    if !compact { AIGroupAvatar(people: people, size: 42) }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(store.title(room)).font(.headline).lineLimit(1)
+                        Text(group ? "단체 채팅 · 나 포함 \(people.count + 1)명" : (people.first?.mention ?? ""))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Spacer(minLength: 2)
+            if let romance = room.romance {
+                AIRomanceMenu(room: room, options: romance) { editRoom(room) }.frame(minWidth: 44, minHeight: 42)
+            }
+            if !compact {
+                AIIconButton("채팅방 사진", "photo.on.rectangle") { gallery = true }
+                    .disabled(!room.messages.contains { $0.photo != nil })
+                    .opacity(room.messages.contains { $0.photo != nil } ? 1 : 0.4)
+            }
+            AIIconButton("참여자 목록", "person.2.fill", active: showMembers) {
+                withAnimation(.easeInOut(duration: 0.2)) { showMembers.toggle() }
+            }
+            Menu {
+                Section("참여자 프로필") {
+                    ForEach(people) { p in
+                        Button("\(p.name)  \(p.mention)", systemImage: "person.crop.circle") { editProfile(p) }
+                    }
+                }
+                Section {
+                    Button("채팅방 사진", systemImage: "photo.on.rectangle") { gallery = true }
+                        .disabled(!room.messages.contains { $0.photo != nil })
+                    Button("참여자 초대 및 방 설정", systemImage: "person.2") { editRoom(room) }
+                    if room.romance == nil {
+                        let mode = store.playMode(room)
+                        Button("\(mode.title) 설정", systemImage: mode.symbol) { editRoom(room) }
+                    }
+                    Button("AI 설정", systemImage: "gearshape") { settings() }
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.headline).foregroundStyle(.primary)
+                    .frame(width: 40, height: 42).contentShape(Rectangle())
+            }.accessibilityLabel("채팅방 메뉴")
+        }.padding(.horizontal, compact ? 4 : 18).frame(minHeight: 72)
+            .background(AIChatStyle.sidebar.ignoresSafeArea(edges: .top))
+    }
+
+    private func membersPanel(inSheet: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("참여 AI \(people.count)").font(.headline)
+                Spacer()
+                AIIconButton("닫기", "xmark") { showMembers = false }
+            }
+            ScrollView {
+                VStack(spacing: 18) {
+                    ForEach(people) { p in
+                        Button {
+                            if inSheet {
+                                afterMemberSheet = { editProfile(p) }
+                                showMembers = false
+                            } else { editProfile(p) }
+                        } label: {
+                            HStack(spacing: 10) {
+                                AIAvatar(profile: p, size: 43)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(p.name).font(.subheadline.bold()).lineLimit(1)
+                                    Text(p.mention).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+            Button {
+                if inSheet {
+                    afterMemberSheet = { editRoom(room) }
+                    showMembers = false
+                } else { editRoom(room) }
+            } label: {
+                Label("초대 및 방 설정", systemImage: "person.badge.plus")
+                    .frame(maxWidth: .infinity).padding(.vertical, 6)
+            }.buttonStyle(.bordered)
+        }.padding(16).background(AIChatStyle.sidebar.ignoresSafeArea())
+    }
+
     private var introduction: some View {
         GeometryReader { proxy in
             ScrollView {
-                VStack(spacing: 22) {
-                    HStack(spacing: -8) {
-                        ForEach(people.prefix(4)) { person in
-                            Button { editProfile(person) } label: {
-                                AIAvatar(profile: person, size: 74)
-                                    .background(Color(uiColor: .systemBackground), in: Circle())
-                                    .overlay(Circle().stroke(Color(uiColor: .secondarySystemBackground), lineWidth: 3))
+                VStack(spacing: 20) {
+                    ZStack {
+                        Circle().fill(AIChatStyle.accent.opacity(0.08)).frame(width: 178, height: 178)
+                        Circle().stroke(AIChatStyle.accent.opacity(0.17), lineWidth: 1).frame(width: 210, height: 210)
+                        Image(systemName: "sparkle").font(.title).foregroundStyle(AIChatStyle.yellow).offset(x: -84, y: -68)
+                        Image(systemName: "sparkle").font(.title2).foregroundStyle(AIChatStyle.accent).offset(x: 86, y: 63)
+                        HStack(spacing: -18) {
+                            ForEach(Array(people.prefix(3).enumerated()), id: \.element.id) { i, person in
+                                Button { editProfile(person) } label: {
+                                    AIAvatar(profile: person, size: group ? 86 : 118)
+                                        .background(AIChatStyle.surface, in: Circle())
+                                        .overlay(Circle().stroke(AIChatStyle.sidebar, lineWidth: 4))
+                                        .shadow(color: .black.opacity(0.13), radius: 8, y: 5)
+                                }
+                                .offset(y: group && i == 1 ? -15 : 0).zIndex(i == 1 ? 1 : 0)
+                                .accessibilityLabel("\(person.name) 프로필")
                             }
-                            .accessibilityLabel("\(person.name) 프로필")
                         }
                     }
                     VStack(spacing: 8) {
@@ -95,21 +176,21 @@ struct AIConversation: View {
                     }
                     if !caption.hasDirectAPIKey {
                         Button { settings() } label: {
-                            Label("Google API 키 설정", systemImage: "key.fill").padding(.vertical, 4)
-                        }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                            Label("Google API 키 설정", systemImage: "key.fill").foregroundStyle(.black).padding(.vertical, 4)
+                        }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(AIChatStyle.yellow)
                     }
                     if let romance = room.romance, !romance.scene.isEmpty {
                         Text(romance.scene).font(.subheadline).foregroundStyle(.secondary)
                             .multilineTextAlignment(.center).frame(maxWidth: 400)
                     }
-                    if store.typing[room.id] == nil && store.failures[room.id] == nil {
+                    if caption.hasDirectAPIKey && store.typing[room.id] == nil && store.failures[room.id] == nil {
                         Button {
                             if caption.hasDirectAPIKey { store.resume(room.id) } else { settings() }
                         } label: {
                             Label("AI가 먼저 말 걸기", systemImage: "bubble.left.and.text.bubble.right")
                                 .font(.subheadline.weight(.medium))
                                 .padding(.horizontal, 18).padding(.vertical, 12)
-                                .background(Color(uiColor: .systemBackground), in: Capsule())
+                                .background(AIChatStyle.surface, in: Capsule())
                         }.buttonStyle(.plain)
                     }
                 }
@@ -127,61 +208,72 @@ struct AIConversation: View {
             Label(title, systemImage: icon)
                 .font(.subheadline).foregroundStyle(.primary)
                 .padding(.horizontal, 18).padding(.vertical, 12)
-                .background(Color(uiColor: .systemBackground), in: Capsule())
+                .background(AIChatStyle.surface, in: Capsule())
         }.buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var messageRows: some View {
+        ForEach(Array(room.messages.enumerated()), id: \.element.id) { i, message in
+            if i == 0 || !Calendar.current.isDate(room.messages[i - 1].date, inSameDayAs: message.date) {
+                HStack(spacing: 14) {
+                    Rectangle().fill(AIChatStyle.line).frame(height: 1)
+                    Text(message.date, format: .dateTime.year().month().day().weekday())
+                        .font(.caption.weight(.medium)).foregroundStyle(.secondary).fixedSize()
+                    Rectangle().fill(AIChatStyle.line).frame(height: 1)
+                }.padding(.vertical, 6)
+            }
+            if message.chapter == .opening, let options = room.romance {
+                VStack(spacing: 6) {
+                    Text(options.relationship).font(.subheadline.weight(.medium))
+                    Text(options.scene).font(.subheadline).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: 460).multilineTextAlignment(.center).padding(.vertical, 12)
+            }
+            if message.chapter?.isCut == true {
+                AIChapterBreak(message: message)
+            } else {
+                AIMessageRow(message: message, profile: message.author.flatMap(store.profile),
+                             romance: room.romance != nil,
+                             openPhoto: { viewer = AIPhoto(id: $0) }, edit: editProfile)
+                    .contextMenu {
+                        if !message.text.isEmpty {
+                            Button("복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+                            Menu("AI의 기억에 추가", systemImage: "bookmark") {
+                                ForEach(people) { p in
+                                    Button(p.name) {
+                                        var draft = p
+                                        if !draft.knowledge.isEmpty { draft.knowledge += "\n" }
+                                        draft.knowledge += message.text
+                                        editProfile(draft)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+            if message.chapter == .opening, room.messages.count == 1, let story {
+                VStack(spacing: 8) {
+                    ForEach(story.choices, id: \.self) { choice in
+                        suggestion(choice, icon: "arrow.turn.down.right")
+                    }
+                }.padding(.vertical, 10)
+            }
+        }
+        Color.clear.frame(height: 1).id("end")
     }
 
     private var history: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(spacing: 15) {
-                    ForEach(Array(room.messages.enumerated()), id: \.element.id) { i, message in
-                        if i == 0 || !Calendar.current.isDate(room.messages[i - 1].date, inSameDayAs: message.date) {
-                            Text(message.date, format: .dateTime.year().month().day().weekday())
-                                .font(.caption).foregroundStyle(.secondary)
-                                .padding(.horizontal, 12).padding(.vertical, 6)
-                                .background(.quaternary, in: Capsule())
-                        }
-                        if message.chapter == .opening, let options = room.romance {
-                            VStack(spacing: 6) {
-                                Text(options.relationship).font(.subheadline.weight(.medium))
-                                Text(options.scene).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: 460).multilineTextAlignment(.center).padding(.vertical, 12)
-                        }
-                        if message.chapter?.isCut == true {
-                            AIChapterBreak(message: message)
-                        } else {
-                            AIMessageRow(message: message, profile: message.author.flatMap(store.profile),
-                                         romance: room.romance != nil,
-                                         openPhoto: { viewer = AIPhoto(id: $0) }, edit: editProfile)
-                                .contextMenu {
-                                    if !message.text.isEmpty {
-                                        Button("복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
-                                        Menu("AI의 기억에 추가", systemImage: "bookmark") {
-                                            ForEach(people) { p in
-                                                Button(p.name) {
-                                                    var draft = p
-                                                    if !draft.knowledge.isEmpty { draft.knowledge += "\n" }
-                                                    draft.knowledge += message.text
-                                                    editProfile(draft)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                        }
-                        if message.chapter == .opening, room.messages.count == 1, let story {
-                            VStack(spacing: 8) {
-                                ForEach(story.choices, id: \.self) { choice in
-                                    suggestion(choice, icon: "arrow.turn.down.right")
-                                }
-                            }.padding(.vertical, 10)
-                        }
+                Group {
+                    // 짧은 대화는 높이를 먼저 계산해 첫 진입 때 불필요한 스크롤을 피한다.
+                    if room.messages.count <= 40 {
+                        VStack(spacing: 18) { messageRows }
+                    } else {
+                        LazyVStack(spacing: 18) { messageRows }
                     }
-                    Color.clear.frame(height: 1).id("end")
                 }
-                .padding(.horizontal, 18).padding(.top, 16)
+                .padding(.horizontal, compact ? 12 : 24).padding(.top, 16).frame(maxWidth: 940)
             }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom)
@@ -229,16 +321,16 @@ struct AIConversation: View {
                         }.accessibilityLabel("첨부 취소")
                     }
             }
-            HStack(alignment: .bottom, spacing: 10) {
+            HStack(alignment: .bottom, spacing: 4) {
                 AIPhotoMenu(data: $photo) {
-                    Image(systemName: "plus.circle.fill").font(.system(size: 28))
-                        .frame(width: 34, height: 42)
+                    Image(systemName: "plus.circle.fill").font(.system(size: 25))
+                        .foregroundStyle(AIChatStyle.accent).frame(width: 40, height: 44)
                 }.accessibilityLabel("사진 첨부")
                 HStack(alignment: .bottom, spacing: 7) {
-                    TextField("메시지 보내기", text: $text, axis: .vertical)
+                    TextField(group ? "메시지 보내기" : "메시지 입력", text: $text, axis: .vertical)
                         .focused($focused)
                         .lineLimit(1...6)
-                        .padding(.leading, 14).padding(.vertical, 11)
+                        .padding(.leading, 2).padding(.vertical, 12)
                         .onSubmit(send)
                     if group {
                         Menu {
@@ -258,25 +350,30 @@ struct AIConversation: View {
                         do { try store.storeRoom(next) } catch { store.alert = error.localizedDescription }
                     } label: {
                         Image(systemName: "globe")
-                            .foregroundStyle(room.search ? LAenaModule.ai.color : Color.secondary)
+                            .foregroundStyle(room.search ? AIChatStyle.accent : Color.secondary)
                             .frame(width: 30, height: 43)
                     }
                     .accessibilityLabel("Google 검색 \(room.search ? "켜짐" : "꺼짐")")
                     .help(room.search ? "Google 검색 끄기" : "Google 검색 켜기")
                     .padding(.trailing, 5)
                 }
-                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 22))
+
                 Button(action: send) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 35))
-                        .frame(width: 38, height: 43)
+                    Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(ready ? .black : Color.primary.opacity(0.4))
+                        .frame(width: 37, height: 37)
+                        .background(ready ? AIChatStyle.yellow : AIChatStyle.line, in: Circle())
+                        .frame(width: 44, height: 44)
                 }.disabled(!ready || text.count > 6000).accessibilityLabel("보내기")
-            }
+            }.padding(6)
+                .background(AIChatStyle.surface, in: RoundedRectangle(cornerRadius: 26))
+                .overlay(RoundedRectangle(cornerRadius: 26).stroke(focused ? AIChatStyle.accent.opacity(0.55) : AIChatStyle.line))
+                .shadow(color: .black.opacity(0.07), radius: 8, y: 4)
             if text.count > 6000 {
                 Text("메시지는 6,000자까지 보낼 수 있어요.").foregroundStyle(.red).font(.footnote)
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(.regularMaterial)
+        .padding(.horizontal, compact ? 10 : 20).padding(.bottom, 16).padding(.top, 6).frame(maxWidth: 940)
     }
 
     private func send() {
@@ -296,7 +393,7 @@ private struct AITypingDots: View {
             HStack(spacing: 3) {
                 ForEach(0..<3) { i in
                     let phase = tick.date.timeIntervalSinceReferenceDate * 6 - Double(i) * 1.2
-                    Circle().fill(LAenaModule.ai.color).frame(width: 5, height: 5)
+                    Circle().fill(AIChatStyle.accent).frame(width: 5, height: 5)
                         .offset(y: reduced ? 0 : -3 * max(0, sin(phase)))
                 }
             }
@@ -316,12 +413,12 @@ private struct AIMessageRow: View {
             if message.mine {
                 Spacer(minLength: 42)
             } else if let profile {
-                Button { edit(profile) } label: { AIAvatar(profile: profile, size: 38) }
+                Button { edit(profile) } label: { AIAvatar(profile: profile, size: 42) }
                     .accessibilityLabel("\(profile.name) 프로필")
             }
             VStack(alignment: message.mine ? .trailing : .leading, spacing: 5) {
                 if !message.mine {
-                    Text(profile?.name ?? message.name).font(.subheadline.weight(.semibold))
+                    Text(profile?.name ?? message.name).font(.subheadline.bold()).padding(.leading, 2)
                 }
                 HStack(alignment: .bottom, spacing: 6) {
                     if message.mine { timestamp }
@@ -337,9 +434,12 @@ private struct AIMessageRow: View {
                             messageBody
                                 .textSelection(.enabled).multilineTextAlignment(.leading)
                                 .foregroundStyle(message.mine ? Color.black : Color.primary)
-                                .padding(.horizontal, 14).padding(.vertical, 10)
-                                .background(message.mine ? Color(red: 1, green: 0.86, blue: 0.31) : Color(uiColor: .systemBackground),
-                                            in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                                .lineSpacing(3).padding(.horizontal, 16).padding(.vertical, 12)
+                                .background(message.mine ? AIChatStyle.yellow : AIChatStyle.surface,
+                                            in: UnevenRoundedRectangle(topLeadingRadius: message.mine ? 19 : 5,
+                                                                      bottomLeadingRadius: 19, bottomTrailingRadius: 19,
+                                                                      topTrailingRadius: message.mine ? 5 : 19))
+                                .shadow(color: .black.opacity(0.045), radius: 3, y: 2)
                         }
                     }
                     if !message.mine { timestamp }
@@ -370,7 +470,7 @@ private struct AIMessageRow: View {
         VStack(alignment: .trailing, spacing: 2) {
             if message.mine {
                 Text(message.read ? "읽음" : "보냄")
-                    .foregroundStyle(message.read ? LAenaModule.ai.color : Color.secondary)
+                    .foregroundStyle(message.read ? AIChatStyle.accent : Color.secondary)
             }
             Text(message.date, format: .dateTime.hour().minute()).foregroundStyle(.secondary)
         }.font(.caption2).fixedSize().padding(.bottom, 2)
