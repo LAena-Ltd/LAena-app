@@ -1,0 +1,228 @@
+import Foundation
+
+enum AIMemoryKind: String, Codable, CaseIterable, Sendable {
+    case preference, promise, event, relationship
+
+    var title: String {
+        switch self {
+        case .preference: "취향과 정보"
+        case .promise: "약속"
+        case .event: "함께한 일"
+        case .relationship: "관계"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .preference: "star"
+        case .promise: "calendar"
+        case .event: "bubble.left.and.bubble.right"
+        case .relationship: "heart"
+        }
+    }
+}
+
+/// 모델이 제안할 수 있는 것은 짧은 메모뿐이다. 소유자, 출처, 공개 범위는 앱이 결정한다.
+struct AIMemoryNote: Sendable {
+    let kind: AIMemoryKind
+    let text: String
+    var affinity = 0
+
+    static func eligible(_ text: String) -> Bool {
+        let line = text.lowercased().filter { !$0.isWhitespace }
+        guard !line.isEmpty, !line.contains("://"), !line.contains("aiza"),
+              line.range(of: #"[0-9]{7,}"#, options: .regularExpression) == nil else { return false }
+        return !["비밀번호", "비번", "비밀키", "인증번호", "카드번호", "계좌번호", "주민등록",
+                 "전화번호", "기억하지마", "기억하지말", "저장하지마", "저장하지말", "잊어줘",
+                 "password", "apikey", "api_key", "access_token", "donotremember"].contains { line.contains($0) }
+    }
+
+    // 과거 대화와 요약이 없는 응답에는 사용자가 직접 말한 문장만 활용한다.
+    static func excerpt(_ text: String) -> Self? {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard line.count >= 4, line.count <= 180, eligible(line), !line.contains("?"), !line.contains("？") else { return nil }
+        let key = line.lowercased().filter { !$0.isWhitespace }
+        let topics: [(AIMemoryKind, [String])] = [
+            (.promise, ["약속", "만나자", "만나기로", "같이가자", "보기로", "예약했", "하기로했", "let'smeet"]),
+            (.relationship, ["우리사귀", "우리헤어", "우리관계", "화해했", "너를좋아", "널좋아", "우리친구", "사랑해"]),
+            (.preference, ["좋아해", "좋아하는", "싫어해", "못먹", "좋아함", "취미는", "내생일", "내이름", "불러줘",
+                           "알레르기", "최애", "선호해", "ilike", "ilove", "myfavorite", "mynameis"]),
+            (.event, ["기억해", "기억해줘", "우리같이", "다녀왔", "졸업했", "합격했", "이사했", "rememberthis"])
+        ]
+        guard let kind = topics.first(where: { $0.1.contains(where: key.contains) })?.0 else { return nil }
+        return Self(kind: kind, text: "사용자 발언 · " + line)
+    }
+}
+
+struct AIMemory: Identifiable, Codable, Sendable {
+    var id = UUID()
+    let owner: UUID
+    let roomID: UUID
+    let witnesses: Set<UUID>
+    let date: Date
+    var kind: AIMemoryKind
+    var text: String
+    var affinity: Int
+    var edited = false
+    var retired = false
+}
+
+/// Gemini에 보내는 회상에는 내부 UUID나 다른 방의 원문, 첨부 파일을 싣지 않는다.
+struct AIMemoryContext: Sendable {
+    struct Fact: Encodable, Sendable {
+        let date: String
+        let scope: String
+        let kind: String
+        let text: String
+    }
+    struct Recall: Encodable, Sendable {
+        let facts: [Fact]
+        let affinity: Int
+    }
+
+    var owners: Set<UUID> = []
+    var recalls: [UUID: Recall] = [:]
+    var collecting = false
+    var paused: Set<UUID> = []
+
+    static func affinity(_ entries: [AIMemory]) -> Int {
+        min(100, max(0, 50 + entries.reduce(0) { $0 + $1.affinity }))
+    }
+}
+
+struct AIMemoryBook: Codable, Sendable {
+    var enabled = true
+    var paused: Set<UUID> = []
+    var items: [AIMemory] = []
+    static let capacity = 160
+
+    func owners(in room: AIRoom, members: [AIProfile]) -> Set<UUID> {
+        guard enabled, room.memoryEnabled != false else { return [] }
+        return Set(members.map(\.id)).subtracting(paused)
+    }
+
+    mutating func add(_ note: AIMemoryNote, owner: UUID, room: AIRoom, witnesses: Set<UUID>, date: Date) {
+        let text = note.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard witnesses.contains(owner), !paused.contains(owner), enabled, room.memoryEnabled != false,
+              text.count <= 200, AIMemoryNote.eligible(text) else { return }
+        if items.contains(where: { $0.owner == owner && $0.roomID == room.id && !$0.retired &&
+            $0.witnesses == witnesses && $0.text == text }) { return }
+        let owned = items.indices.filter { items[$0].owner == owner }
+        if owned.count >= Self.capacity {
+            guard let oldest = owned.first(where: { !items[$0].edited }) else { return }
+            items.remove(at: oldest)
+        }
+        items.append(AIMemory(owner: owner, roomID: room.id, witnesses: witnesses, date: date, kind: note.kind,
+                              text: text, affinity: note.kind == .relationship ? min(3, max(-3, note.affinity)) : 0))
+    }
+
+    mutating func removeOwner(_ id: UUID) {
+        items.removeAll { $0.owner == id }
+        paused.remove(id)
+    }
+
+    // 첫 답장이 실제로 저장되는 시점에 함께 들은 내용을 등록한다. 관계와 호감도는 발화자에게만 귀속한다.
+    mutating func record(_ turn: AITurn, in room: AIRoom, author: UUID, note: AIMemoryNote?, first: Bool, date: Date) {
+        let active = turn.memory.owners
+        guard !active.isEmpty else { return }
+        let personal = turn.memory.collecting && active.contains(author) ? note : nil
+        // 공개된 사건과 약속은 침묵한 멤버도 들었다. 개인 관계를 다른 캐릭터에게 복사하지 않는다.
+        let shared = first && (personal?.kind == .event || personal?.kind == .promise)
+        if first {
+            let pending = turn.messages.reversed().prefix { $0.mine && !$0.read }
+            for message in pending.reversed() where message.photo == nil {
+                guard let audience = message.memoryOwners, let quote = AIMemoryNote.excerpt(message.text) else { continue }
+                for owner in active.intersection(audience) {
+                    if (shared || owner == author) && personal != nil && message.id == turn.messages.last?.id { continue }
+                    add(quote, owner: owner, room: room, witnesses: audience, date: message.date)
+                }
+            }
+        }
+        if let personal {
+            for owner in shared ? active : [author] {
+                add(personal, owner: owner, room: room, witnesses: active, date: date)
+            }
+        }
+    }
+
+    mutating func retire(_ roomID: UUID) {
+        for i in items.indices where items[i].roomID == roomID { items[i].retired = true }
+    }
+
+    // 1.7.0까지는 당시 참여자 명단을 기록하지 않았다. 실제로 답한 계정에만 소급 적용한다.
+    static func importing(_ archive: AIArchive) -> Self {
+        var book = Self()
+        let known = Set(archive.profiles.map(\.id))
+        for room in archive.rooms.sorted(by: { $0.updated < $1.updated }) where room.memoryEnabled != false {
+            let messages = room.messages.suffix(600)
+            var pending: [AIMessage] = []
+            var replied = Set<UUID>()
+            let first = messages.lastIndex { $0.chapter?.isCut == true } ?? messages.startIndex
+            for m in messages[first...] {
+                if m.mine {
+                    if !replied.isEmpty { pending.removeAll(); replied.removeAll() }
+                    if m.read && m.photo == nil { pending.append(m) }
+                } else if m.chapter == nil, let id = m.author, known.contains(id), replied.insert(id).inserted {
+                    for user in pending.suffix(8) {
+                        if let note = AIMemoryNote.excerpt(user.text) {
+                            book.add(note, owner: id, room: room, witnesses: [id], date: user.date)
+                        }
+                    }
+                }
+            }
+        }
+        book.items.sort { $0.date < $1.date }
+        return book
+    }
+
+    private static func keywords(_ text: String) -> Set<String> {
+        var result = Set<String>()
+        for token in text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) where token.count >= 2 {
+            result.insert(String(token))
+            if token.count > 2 {
+                for (a, b) in zip(token, token.dropFirst()) { result.insert(String([a, b])) }
+            }
+        }
+        return result
+    }
+
+    func context(for turn: AITurn, room: AIRoom, rooms: [AIRoom]) -> AIMemoryContext {
+        let active = owners(in: room, members: turn.members)
+        var result = AIMemoryContext(owners: active)
+        result.paused = Set(turn.members.map(\.id)).subtracting(active)
+        guard !active.isEmpty else { return result }
+        let audience = Set(room.members)
+        let sources = Set(rooms.filter { $0.memoryEnabled != false }.map(\.id))
+        let topics = Self.keywords(String((turn.messages.last?.text ?? "").prefix(500)))
+        let pending = turn.messages.reversed().prefix { $0.mine && !$0.read }
+        let candidates = turn.speakers.filter { active.contains($0.id) }
+        result.collecting = !candidates.isEmpty && !pending.isEmpty && pending.allSatisfy {
+            $0.photo == nil && AIMemoryNote.eligible($0.text) && $0.memoryOwners == active
+        }
+        var remaining = 24
+        for speaker in candidates where remaining > 0 {
+            // 그룹은 한 요청을 공유한다. 모든 참여자가 들은 기억만 그룹에 넣는다. @호명도 마찬가지다.
+            let available = items.filter {
+                $0.owner == speaker.id && !$0.retired && sources.contains($0.roomID) && audience.isSubset(of: $0.witnesses)
+            }
+            guard !available.isEmpty else { continue }
+            var ranked: [(AIMemory, Int)] = []
+            for (index, item) in available.reversed().enumerated() {
+                let overlap = topics.isEmpty ? 0 : min(6, Self.keywords(item.text).intersection(topics).count)
+                var score = overlap * 5 + max(0, 8 - index)
+                if item.edited { score += 5 }
+                if item.kind == .promise || item.kind == .relationship { score += 2 }
+                ranked.append((item, score))
+            }
+            ranked.sort { $0.1 == $1.1 ? $0.0.date > $1.0.date : $0.1 > $1.1 }
+            let limit = min(8, remaining, max(1, 24 / candidates.count))
+            let facts = ranked.prefix(limit).map { $0.0 }.sorted { $0.date < $1.date }.map { item in
+                AIMemoryContext.Fact(date: item.date.ISO8601Format(), scope: item.witnesses.count > 1 ? "단체" : "개인",
+                                     kind: item.kind.title, text: item.text)
+            }
+            remaining -= facts.count
+            result.recalls[speaker.id] = .init(facts: facts, affinity: AIMemoryContext.affinity(available))
+        }
+        return result
+    }
+}

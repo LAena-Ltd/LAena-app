@@ -68,6 +68,7 @@ struct AIMessage: Identifiable, Codable, Sendable {
     var text: String
     var photo: UUID?
     var read = false
+    var memoryOwners: Set<UUID>?
     var references: AIReferences?
     var chapter: AIChapter?
     var mine: Bool { author == nil && chapter == nil }
@@ -84,6 +85,7 @@ struct AIRoom: Identifiable, Codable, Sendable {
     var updated = Date()
     var romance: AIRomance?
     var wasGroup: Bool?
+    var memoryEnabled: Bool?
 }
 
 struct AIArchive: Codable {
@@ -91,6 +93,7 @@ struct AIArchive: Codable {
     var rooms: [AIRoom]
     var disabledBuiltIns: Set<String>?
     var deletedBuiltIns: Set<String>?
+    var memory: AIMemoryBook?
 
     func enabled(_ key: String?) -> Bool {
         guard let key else { return true }
@@ -111,7 +114,7 @@ struct AIArchive: Codable {
 
     static func firstLaunch() -> Self {
         let people = AIProfile.examples()
-        return Self(profiles: people, rooms: [AIRoom(title: "우리들의 수다방", members: people.map(\.id))])
+        return Self(profiles: people, rooms: [AIRoom(title: "우리들의 수다방", members: people.map(\.id))], memory: AIMemoryBook())
     }
 }
 
@@ -129,6 +132,7 @@ struct AITurn: Sendable {
     let user: String
     let model: String
     let directory: URL
+    var memory = AIMemoryContext()
 
     init(room: AIRoom, members: [AIProfile], user: String, model: String, directory: URL, continuing: Bool, playMode: AIPlayMode? = nil) {
         self.members = members
@@ -164,6 +168,7 @@ struct AITurn: Sendable {
 struct AIReply: Sendable {
     let profile: AIProfile
     let text: String
+    var note: AIMemoryNote?
 }
 
 struct AIResponse: Sendable {

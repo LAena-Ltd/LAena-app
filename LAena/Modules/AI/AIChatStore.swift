@@ -31,6 +31,10 @@ final class AIChatStore {
             if FileManager.default.fileExists(atPath: index.path) {
                 archive = try JSONDecoder().decode(AIArchive.self, from: Data(contentsOf: index))
                 archive.identifyLegacyExamples()
+                if archive.memory == nil {
+                    archive.memory = AIMemoryBook.importing(archive)
+                    try save(archive)
+                }
             } else {
                 archive = .firstLaunch()
                 try save(archive)
@@ -39,6 +43,48 @@ final class AIChatStore {
             unreadable = true
             alert = AIChatFailure.storage.localizedDescription
         }
+    }
+
+    var memory: AIMemoryBook { archive.memory ?? AIMemoryBook() }
+
+    func setMemory(_ enabled: Bool, for owner: UUID? = nil) throws {
+        try changeMemory(owner) { book in
+            if let owner {
+                if enabled { book.paused.remove(owner) } else { book.paused.insert(owner) }
+            } else {
+                book.enabled = enabled
+            }
+        }
+    }
+
+    func editMemory(_ entry: AIMemory) throws {
+        let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.count <= 200 else { throw ValidationError("기억은 1~200자로 적어 주세요.") }
+        try changeMemory(entry.owner) { book in
+            guard let i = book.items.firstIndex(where: { $0.id == entry.id && $0.owner == entry.owner }) else {
+                throw ValidationError("이미 삭제된 기억입니다.")
+            }
+            book.items[i].text = text
+            book.items[i].kind = entry.kind
+            book.items[i].affinity = entry.kind == .relationship ? min(3, max(-3, entry.affinity)) : 0
+            book.items[i].edited = true
+        }
+    }
+
+    func deleteMemory(for owner: UUID, id: UUID? = nil) throws {
+        try changeMemory(owner) { book in
+            book.items.removeAll { $0.owner == owner && (id == nil || $0.id == id) }
+        }
+    }
+
+    private func changeMemory(_ owner: UUID?, _ update: (inout AIMemoryBook) throws -> Void) throws {
+        var next = archive
+        var book = memory
+        try update(&book)
+        next.memory = book
+        try save(next)
+        // 이전 설정으로 보낸 요청의 응답이 삭제한 기억을 다시 만들지 않도록 한다.
+        for room in next.rooms where owner.map(room.members.contains) ?? true { stop(room.id) }
     }
 
     var profiles: [AIProfile] { archive.profiles.filter { archive.enabled($0.builtInKey) } }
@@ -85,6 +131,7 @@ final class AIChatStore {
         if let person = next.profiles.first(where: { $0.builtInKey == key }) {
             if let avatar = person.avatar { files.append(avatar) }
             next.profiles.removeAll { $0.id == person.id }
+            next.memory?.removeOwner(person.id)
             for i in next.rooms.indices.reversed() where next.rooms[i].members.contains(person.id) {
                 affected.append(next.rooms[i].id)
                 next.rooms[i].members.removeAll { $0 == person.id }
@@ -155,6 +202,7 @@ final class AIChatStore {
         let affected = next.rooms.indices.filter { next.rooms[$0].members.contains(profile.id) }
         for i in affected { next.rooms[i].members.removeAll { $0 == profile.id } }
         next.profiles.removeAll { $0.id == profile.id }
+        next.memory?.removeOwner(profile.id)
         try save(next)
         for i in affected { stop(next.rooms[i].id) }
         if let image = profile.avatar { discard(image) }
@@ -240,6 +288,7 @@ final class AIChatStore {
             // 새 참여자에게 이전 성인 장면과 사진을 전송하지 않는다. 기기에는 그대로 보존한다.
             let old = next.rooms[i]
             if mode == .roleplay, old.romance != nil, playMode(old) == .romance, !old.messages.isEmpty {
+                next.memory?.retire(value.id)
                 next.rooms[i].messages.append(
                     AIMessage(name: "장면 전환", text: "새 멤버와 함께 대화를 시작합니다.", chapter: .transition)
                 )
@@ -250,6 +299,7 @@ final class AIChatStore {
             next.rooms[i].title = value.title
             next.rooms[i].limit = value.limit
             next.rooms[i].search = value.search
+            next.rooms[i].memoryEnabled = value.memoryEnabled
             next.rooms[i].romance = value.romance
         } else {
             next.rooms.insert(value, at: 0)
@@ -257,13 +307,22 @@ final class AIChatStore {
         let changed = previous?.members != value.members || previous?.romance != value.romance ||
             previous?.limit != value.limit || previous?.search != value.search
         try save(next)
-        if changed { stop(value.id) }
+        if previous?.memoryEnabled != value.memoryEnabled {
+            stopReaders(of: value.id)
+        } else if changed { stop(value.id) }
+    }
+
+    private func stopReaders(of roomID: UUID) {
+        let owners = Set(memory.items.lazy.filter { $0.roomID == roomID }.map(\.owner))
+        for room in archive.rooms where room.id == roomID || !owners.isDisjoint(with: room.members) { stop(room.id) }
     }
 
     func removeRoom(_ id: UUID) {
         var next = archive
         let photos = room(id)?.messages.compactMap(\.photo) ?? []
+        stopReaders(of: id)
         next.rooms.removeAll { $0.id == id }
+        next.memory?.items.removeAll { $0.roomID == id }
         do {
             try save(next)
             stop(id)
@@ -271,10 +330,15 @@ final class AIChatStore {
         } catch { alert = error.localizedDescription }
     }
 
-    private func append(_ message: AIMessage, to id: UUID) throws {
+    private func append(_ message: AIMessage, to id: UUID, turn: AITurn? = nil, note: AIMemoryNote? = nil,
+                        first: Bool = false) throws {
         var next = archive
         guard let i = next.rooms.firstIndex(where: { $0.id == id }) else { throw CancellationError() }
         var updated = next.rooms.remove(at: i)
+        if message.chapter?.isCut == true { next.memory?.retire(id) }
+        if let turn, let author = message.author {
+            next.memory?.record(turn, in: updated, author: author, note: note, first: first, date: message.date)
+        }
         if message.author != nil {
             // Gemini가 해당 맥락을 받고 실제로 답한 뒤에만 읽음으로 바꾼다.
             for j in updated.messages.indices.reversed() {
@@ -296,12 +360,13 @@ final class AIChatStore {
     @discardableResult
     func send(_ text: String, photo: Data?, to id: UUID) -> Bool {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard room(id) != nil, !body.isEmpty || photo != nil else { return false }
+        guard let room = room(id), !body.isEmpty || photo != nil else { return false }
         guard let key = readKey(), !key.isEmpty else { alert = AIChatFailure.key.localizedDescription; return false }
         var image: UUID?
         do {
             if let photo { image = try write(photo) }
-            try append(AIMessage(name: username, text: body, photo: image), to: id)
+            let owners = memory.owners(in: room, members: members(room))
+            try append(AIMessage(name: username, text: body, photo: image, memoryOwners: owners), to: id)
         } catch {
             if let image { discard(image) }
             alert = error.localizedDescription
@@ -323,12 +388,18 @@ final class AIChatStore {
         failures[id] = nil
     }
 
+    func makeTurn(_ room: AIRoom) -> AITurn {
+        let model = defaults.string(forKey: "ai.model") ?? "gemini-3.8-flash"
+        var turn = AITurn(room: room, members: members(room), user: username, model: model,
+                          directory: directory, continuing: room.messages.last?.mine == false, playMode: playMode(room))
+        turn.memory = memory.context(for: turn, room: room, rooms: archive.rooms)
+        return turn
+    }
+
     private func start(_ id: UUID, key: String) {
         stop(id)
         guard let room = room(id) else { return }
-        let model = defaults.string(forKey: "ai.model") ?? "gemini-3.8-flash"
-        let turn = AITurn(room: room, members: members(room), user: username, model: model,
-                          directory: directory, continuing: room.messages.last?.mine == false, playMode: playMode(room))
+        let turn = makeTurn(room)
         guard let first = turn.speakers.first else { return }
         typing[id] = turn.speakers.count == 1 ? first.name : "참여자"
         // 새 입력은 이전 작업을 취소한다. 취소된 작업이 나중에 돌려주는 응답과 오류도 무시한다.
@@ -349,7 +420,8 @@ final class AIChatStore {
                     try Task.checkCancellation()
                     let sources = offset == response.replies.count - 1 ? response.references : nil
                     try append(AIMessage(author: reply.profile.id, name: reply.profile.name,
-                                         text: reply.text, references: sources), to: id)
+                                         text: reply.text, references: sources), to: id,
+                               turn: turn, note: reply.note, first: offset == 0)
                 }
             } catch AIChatFailure.rejected where turn.romance != nil {
                 guard !Task.isCancelled else { return }

@@ -170,9 +170,16 @@ struct AIProfileEditor: View {
                 } header: {
                     Text("기억할 내용")
                 } footer: {
-                    Text("이 AI가 답할 때 어느 방에서나 참고합니다. 메시지를 길게 눌러 기억에 추가할 수 있어요. 대화 기록은 방마다 따로 보관해요.")
+                    Text("직접 적은 내용은 장기기억이 켜진 모든 방에서 참고해요. 메시지를 길게 눌러 추가할 수 있어요.")
                 }
                 if exists {
+                    Section {
+                        NavigationLink {
+                            AIMemoryDetail(person: value)
+                        } label: {
+                            Label("장기기억과 호감도", systemImage: "brain.head.profile")
+                        }
+                    }
                     Section {
                         if startChat != nil {
                             Button("저장하고 자유 대화", systemImage: "bubble.left") { save(open: true) }
@@ -308,6 +315,13 @@ struct AIRoomEditor: View {
                     AIRomanceForm(value: romance, mode: mode)
                 }
                 Section {
+                    Toggle("이 방에서 장기기억 사용", isOn: Binding(
+                        get: { value.memoryEnabled != false }, set: { value.memoryEnabled = $0 }
+                    ))
+                } footer: {
+                    Text("끄면 새 기억을 만들거나 불러오지 않아요. 이 방에서 만든 자동 기억은 다른 방에서도 사용을 멈춰요. 원래 대화는 유지돼요.")
+                }
+                Section {
                     Toggle("Google 검색", isOn: $value.search)
                     if store.members(value).count > 1 {
                         Stepper("한 차례에 최대 \(value.limit)명 답장", value: $value.limit, in: 1...3)
@@ -344,6 +358,7 @@ struct AIRoomEditor: View {
 }
 
 struct AISettings: View {
+    @Environment(AIChatStore.self) private var store
     @Environment(GalleryCaptionClient.self) private var caption
     @Environment(\.dismiss) private var dismiss
     @AppStorage("ai.username") private var username = ""
@@ -357,6 +372,15 @@ struct AISettings: View {
         Form {
             Section("내 프로필") {
                 TextField("내 이름", text: $username)
+                NavigationLink {
+                    AIMemoryHome()
+                } label: {
+                    HStack {
+                        Label("장기기억", systemImage: "brain.head.profile")
+                        Spacer()
+                        Text(store.memory.enabled ? "켜짐" : "꺼짐").foregroundStyle(.secondary)
+                    }
+                }
             }
             Section {
                 Label(caption.hasDirectAPIKey ? "키체인에 저장됨" : "API 키가 필요해요",
@@ -381,7 +405,7 @@ struct AISettings: View {
                     }
                 }
             } footer: {
-                Text("대화를 요청하면 이 방의 최근 메시지 최대 32개와 사진 최대 2장, 답할 AI의 프로필과 기억을 Google에 보냅니다. 검색은 채팅방마다 켜고 끌 수 있어요. API와 검색 사용료가 발생할 수 있습니다.")
+                Text("대화를 요청하면 이 방의 최근 메시지 최대 32개와 사진 최대 2장, 답할 AI의 프로필을 Google에 보냅니다. 장기기억을 켜면 프로필에 적은 기억과 관련 자동 기억도 최대 24개까지 포함됩니다. 검색은 채팅방마다 켜고 끌 수 있어요. API와 검색 사용료가 발생할 수 있습니다.")
             }
         }
         .navigationTitle("AI 설정")

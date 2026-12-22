@@ -17,6 +17,7 @@ struct AIChatRoot: View {
     @State private var stories = false
     @State private var characters = false
     @State private var managing = false
+    @State private var memory = false
     @State private var query = ""
     @AppStorage("ai.lastRoom") private var lastRoom = ""
 
@@ -74,6 +75,9 @@ struct AIChatRoot: View {
         .onChange(of: store.rooms.map(\.id)) { _, ids in
             if let selection, !ids.contains(selection) { self.selection = nil; showRoom = false }
         }
+        .sheet(isPresented: $memory) {
+            NavigationStack { AIMemoryHome(modal: true) }
+        }
         .sheet(isPresented: $managing) { AIBuiltInManager() }
         .sheet(isPresented: $characters) { AICharacterLibrary(open: open) }
         .sheet(item: $editor) { person in
@@ -88,7 +92,7 @@ struct AIChatRoot: View {
                 if selection == room.id { selection = nil }
                 removing = nil
             }
-        } message: { room in Text("‘\(store.title(room))’의 대화와 사진이 이 기기에서 삭제돼요.") }
+        } message: { room in Text("‘\(store.title(room))’의 대화, 사진, 이 방에서 생긴 자동 기억이 삭제돼요.") }
         .alert("AI 채팅", isPresented: .constant(store.alert != nil)) {
             Button("확인") { store.alert = nil }
         } message: { Text(store.alert ?? "") }
@@ -106,6 +110,7 @@ struct AIChatRoot: View {
                 Capsule().fill(.white.opacity(0.14)).frame(width: 28, height: 1).padding(.vertical, 4)
                 railButton("스토리", "heart.fill", color: .pink) { stories = true }
                 railButton("캐릭터", "rectangle.stack.person.crop.fill", color: .cyan) { characters = true }
+                railButton("기억", "brain.head.profile", color: Color(red: 0.77, green: 0.7, blue: 1)) { memory = true }
                 railButton("만들기", "plus") { editor = AIProfile() }
             }.padding(.top, 13)
         }

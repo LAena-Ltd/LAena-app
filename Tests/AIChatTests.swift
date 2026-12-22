@@ -119,6 +119,8 @@ struct AIChatTests {
         try await romance()
         try await freeChat()
         try builtInManagement()
+        try await longTermMemory()
+        try importedMemories()
     }
 
     @MainActor
@@ -339,5 +341,121 @@ struct AIChatTests {
         try final.setEnabled(false, keys: keys)
         precondition(final.profiles.map(\.id) == [mine.id])
         print("PASS 기본 AI 끄기·복구·영구 삭제 / 중복 계정 분리 / 단체방 보존 / 사진 삭제 / 재실행")
+    }
+
+    @MainActor
+    private static func longTermMemory() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = AIChatStore(directory: base, readKey: { "mock" }) { turn, _ in
+            let lines: String
+            if turn.members.count == 1 {
+                lines = #"[{"speaker":"haru","text":"좋아!","memory":"하루와 사용자가 서로 마음을 확인함","kind":"relationship","affinity":22}]"#
+            } else {
+                lines = #"[{"speaker":"fake","text":"누구?","kind":"event","memory":"가짜"},{"speaker":"luka","text":"일곱 시에 보자!","kind":"promise","memory":"토요일에 함께 레코드 가게 가기로 함"}]"#
+            }
+            let reply = try AIGemini.parse(payload(lines), status: 200, turn: turn)
+            precondition(reply.replies.count == 1 && !reply.replies[0].text.contains("memory"))
+            return reply
+        }
+        var a = store.profiles[0]
+        let b = store.profiles[1]
+        let c = store.profiles[2]
+        a.knowledge = "직접 입력한 기억"
+        try store.storeProfile(a, photo: nil)
+        let group = AIRoom(members: [a.id, b.id])
+        try store.storeRoom(group)
+        let privateID = try store.freeChat(with: a.id, romance: false)
+        let another = try store.freeChat(with: a.id, romance: true)
+        let otherID = try store.freeChat(with: b.id, romance: false)
+        let copy = AIProfile(name: a.name, handle: a.handle)
+        try store.storeProfile(copy, photo: nil)
+        let copyID = try store.freeChat(with: copy.id, romance: false)
+        func body(_ id: UUID) throws -> String {
+            let request = try AIGemini.makeRequest(store.makeTurn(store.room(id)!), key: "mock")
+            return String(decoding: request.httpBody!, as: UTF8.self)
+        }
+        precondition(store.memory.enabled && store.memory.items.isEmpty)
+        precondition(store.send("@luka 토요일에 레코드 가게에서 만나자", photo: nil, to: group.id))
+        let pending = try body(group.id)
+        precondition(pending.contains("affinity") && pending.contains("googleSearch"))
+        try await Task.sleep(for: .milliseconds(1250))
+        let personal = try body(privateID)
+        let other = try body(otherID)
+        let duplicate = try body(copyID)
+        precondition(personal.contains("레코드") && other.contains("레코드") && !duplicate.contains("레코드"))
+        precondition(!personal.contains("가짜") && !other.contains("가짜"))
+        let withheld = AIRoom(members: [a.id, c.id], messages: [AIMessage(name: "나", text: "@haru")])
+        try store.storeRoom(withheld)
+        let outsider = try body(withheld.id)
+        precondition(!outsider.contains("레코드"))
+        precondition(store.send("마음을 확인했어", photo: nil, to: privateID))
+        try await Task.sleep(for: .milliseconds(1150))
+        let recall = store.makeTurn(store.room(another)!).memory.recalls[a.id]
+        precondition(recall?.affinity == 53 && recall?.facts.contains { $0.text.contains("마음") } == true)
+        let groupPrompt = try body(group.id)
+        precondition(!groupPrompt.contains("마음을 확인"))
+        try store.setMemory(false, for: a.id)
+        let paused = try body(another)
+        precondition(!paused.contains("레코드") && !paused.contains("직접 입력한 기억"))
+        try store.setMemory(true, for: a.id)
+        var draft = store.room(group.id)!
+        draft.memoryEnabled = false
+        try store.storeRoom(draft)
+        let noSource = try body(another)
+        precondition(!noSource.contains("레코드") && noSource.contains("마음을 확인"))
+        draft.memoryEnabled = true
+        try store.storeRoom(draft)
+        var entry = store.memory.items.first { $0.owner == a.id && $0.kind == .relationship }!
+        entry.text = "기억 수정 완료"
+        entry.affinity = -2
+        try store.editMemory(entry)
+        let edited = try body(another)
+        precondition(edited.contains("기억 수정 완료") && !edited.contains("마음을 확인"))
+        try store.setMemory(false)
+        let off = try body(another)
+        precondition(!off.contains("기억 수정 완료") && !off.contains("직접 입력한 기억"))
+        try store.setMemory(true)
+        let reloaded = AIChatStore(directory: base, readKey: { nil })
+        precondition(reloaded.makeTurn(reloaded.room(another)!).memory.recalls[a.id]?.affinity == 48)
+        try reloaded.deleteMemory(for: a.id, id: entry.id)
+        reloaded.removeRoom(group.id)
+        let cleared = AIChatStore(directory: base, readKey: { nil })
+        precondition(cleared.memory.items.isEmpty && cleared.room(privateID)?.messages.count == 2)
+        print("PASS 장기기억 기본 켜짐 / 단체에서 개인으로 회상 / 타인·동명 계정 격리 / 호감·수정·삭제·방별 중단")
+    }
+
+    @MainActor
+    private static func importedMemories() throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let people = AIProfile.examples()
+        let p = people[0]
+        let answer = AIMessage(author: p.id, name: p.name, text: "알았어")
+        var history = [AIMessage(name: "나", text: "지난 장면 기억해", read: true), answer,
+                       AIMessage(name: "전환", text: "다음 장면", chapter: .transition),
+                       AIMessage(name: "나", text: "내 취미는 별자리 관측이야", read: true), answer,
+                       AIMessage(name: "나", text: "내 비밀번호 기억해", read: true), answer,
+                       AIMessage(name: "나", text: "사진 기억해", photo: UUID(), read: true), answer]
+        for i in 0..<50 {
+            history.append(AIMessage(name: "나", text: "다음에 \(i)번 만나자", read: true))
+            history.append(AIMessage(author: p.id, name: p.name, text: "응"))
+        }
+        history.append(AIMessage(name: "나", text: "읽지 않은 내용 기억해"))
+        let source = AIRoom(members: people.map(\.id), messages: history, romance: AIRomance())
+        let old = AIArchive(profiles: people, rooms: [source])
+        try JSONEncoder().encode(old).write(to: base.appending(path: "conversations.json"))
+        let store = AIChatStore(directory: base, readKey: { nil })
+        precondition(store.memory.items.count == 51 && store.memory.items.allSatisfy { $0.owner == p.id })
+        let target = AIRoom(members: [p.id], messages: [AIMessage(name: "나", text: "별자리 관측 어땠어?")])
+        let result = store.makeTurn(target).memory.recalls[p.id]!
+        precondition(result.facts.count <= 8 && result.facts.contains { $0.text.contains("별자리") })
+        store.nextScene(source.id, description: "달라진 시간")
+        precondition(store.makeTurn(target).memory.recalls.isEmpty)
+        try store.deleteMemory(for: p.id)
+        let fresh = AIChatStore(directory: base, readKey: { nil })
+        precondition(fresh.memory.items.isEmpty && fresh.room(source.id)!.messages.count > 100)
+        print("PASS 기존 기록 이전 / 사진·미응답·이전 장면 제외 / 오래된 주제 회상 / 삭제 후 재생성 방지")
     }
 }
