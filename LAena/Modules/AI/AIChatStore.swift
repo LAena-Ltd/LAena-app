@@ -100,6 +100,39 @@ final class AIChatStore {
         init(_ text: String) { errorDescription = text }
     }
 
+    /// 프로필과 첫 메시지가 들어 있는 방을 한 번에 저장한다. 이미 편집한 계정은 그대로 둔다.
+    func beginStory(_ story: AIRomanceStory, settings: AIRomance) throws -> UUID {
+        var next = archive
+        let person: AIProfile
+        if let old = next.profiles.first(where: { $0.storyID == story.id }) {
+            person = old
+        } else {
+            var new = story.profile
+            var suffix = 2
+            while next.profiles.contains(where: { $0.handle.lowercased() == new.handle.lowercased() }) {
+                new.handle = "\(story.id)_\(suffix)"
+                suffix += 1
+            }
+            next.profiles.append(new)
+            person = new
+        }
+        let first = AIMessage(author: person.id, name: person.name, text: story.opening, chapter: .opening)
+        var options = settings
+        options.storyID = story.id
+        let room = AIRoom(title: story.title, members: [person.id], search: false, messages: [first], romance: options)
+        next.rooms.insert(room, at: 0)
+        try save(next)
+        return room.id
+    }
+
+    func nextScene(_ id: UUID, description: String) {
+        guard room(id)?.romance != nil, !description.isEmpty else { return }
+        stop(id)
+        do {
+            try append(AIMessage(name: "장면 전환", text: description, chapter: .transition), to: id)
+        } catch { alert = error.localizedDescription }
+    }
+
     func storeRoom(_ value: AIRoom) throws {
         var next = archive
         guard !value.members.isEmpty, value.members.allSatisfy({ profile($0) != nil }) else {
@@ -111,10 +144,13 @@ final class AIChatStore {
             next.rooms[i].title = value.title
             next.rooms[i].limit = value.limit
             next.rooms[i].search = value.search
+            next.rooms[i].romance = value.romance
         } else {
             next.rooms.insert(value, at: 0)
         }
-        let changed = room(value.id)?.members != value.members
+        let previous = room(value.id)
+        let changed = previous?.members != value.members || previous?.romance != value.romance ||
+            previous?.limit != value.limit || previous?.search != value.search
         try save(next)
         if changed { stop(value.id) }
     }
@@ -134,7 +170,7 @@ final class AIChatStore {
         var next = archive
         guard let i = next.rooms.firstIndex(where: { $0.id == id }) else { throw CancellationError() }
         var updated = next.rooms.remove(at: i)
-        if !message.mine {
+        if message.author != nil {
             // Gemini가 해당 맥락을 받고 실제로 답한 뒤에만 읽음으로 바꾼다.
             for j in updated.messages.indices.reversed() {
                 if !updated.messages[j].mine || updated.messages[j].read { break }
@@ -210,6 +246,13 @@ final class AIChatStore {
                     try append(AIMessage(author: reply.profile.id, name: reply.profile.name,
                                          text: reply.text, references: sources), to: id)
                 }
+            } catch AIChatFailure.rejected where turn.romance != nil {
+                guard !Task.isCancelled else { return }
+                // 로컬 장면 구분선이다. 모델 답장이나 읽음으로 표시하지 않고, 자동 재요청도 하지 않는다.
+                let cut = AIMessage(name: "장면 전환", text: "잠시 뒤, 조용히 다시 이야기를 꺼낼 수 있는 순간.",
+                                    chapter: .unavailable)
+                do { try append(cut, to: id) }
+                catch { failures[id] = error.localizedDescription }
             } catch {
                 guard !Task.isCancelled else { return }
                 failures[id] = error.localizedDescription

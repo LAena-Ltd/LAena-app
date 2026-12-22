@@ -9,6 +9,7 @@ struct AIChatRoot: View {
     @State private var roomEditor: AIRoom?
     @State private var removing: AIRoom?
     @State private var settings = false
+    @State private var stories = false
     @State private var query = ""
     @State private var column: NavigationSplitViewColumn = .sidebar
     @AppStorage("ai.lastRoom") private var lastRoom = ""
@@ -57,6 +58,7 @@ struct AIChatRoot: View {
             }
         }
         .onChange(of: selection) { _, id in if let id { lastRoom = id.uuidString } }
+        .sheet(isPresented: $stories) { AIStoryBrowser(open: open) }
         .sheet(item: $editor) { person in
             let isNew = store.profile(person.id) == nil
             AIProfileEditor(value: person, saved: { id in if isNew { openDirect(id) } }, startChat: openDirect)
@@ -107,6 +109,11 @@ struct AIChatRoot: View {
                     }.scrollIndicators(.hidden).buttonStyle(.plain)
                     .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 6, trailing: 0))
                     .listRowBackground(Color.clear)
+                    Button { stories = true } label: {
+                        Label {
+                            Text("로맨스 시작").font(.subheadline.weight(.semibold))
+                        } icon: { Image(systemName: "heart.fill").foregroundStyle(.pink) }
+                    }
                     Menu("AI 프로필 관리", systemImage: "person.2") {
                         Button("AI 만들기", systemImage: "plus") { editor = AIProfile() }
                         ForEach(store.archive.profiles) { p in
@@ -169,6 +176,9 @@ private struct AIRoomRow: View {
             AIGroupAvatar(people: store.members(room), size: 46)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
+                    if room.romance != nil {
+                        Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
+                    }
                     Text(store.title(room)).font(.headline).lineLimit(1)
                     if room.members.count > 1 {
                         Text("\(room.members.count + 1)").font(.caption).foregroundStyle(.secondary)

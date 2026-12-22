@@ -38,6 +38,9 @@
   - 기기의 Application Support/AI에 계정, 대화, 사진을 저장합니다. Gemini에는 이 방의 최근 메시지 최대 32개와 그중 사진 최대 2장, 답변 후보의 프로필 및 기억을 전송합니다. 메시지를 길게 눌러 원하는 계정의 기억에 추가한 뒤 편집하고 저장하면 다른 방에서도 참고합니다.
   - 한 번 보낼 때 Gemini에 한 번만 요청합니다. 대화 맥락에 맞게 최대 3명이 차례로 답하며 @계정으로 지정할 수 있습니다. AI 답장은 자동 요청을 만들지 않습니다. ‘대화 이어가기’를 누르면 한 차례 더 진행합니다. 검색과 API 사용에 비용이 들 수 있습니다.
   - 새 입력으로 이전 요청을 취소하거나 중지할 수 있습니다. ‘읽음’은 모델 응답이 도착해 첫 답장이 저장된 상태입니다. ‘작성 중’은 응답 대기와 답장이 순서대로 표시되는 동안 나옵니다.
+  - **로맨스 시작**에서 성인 캐릭터 6명 중 한 명을 고르면 첫 대사와 답장 후보가 있는 새 방이 열립니다. 같은 이야기를 다시 시작하면 편집한 계정을 유지하고 새 방을 만듭니다. 직접 만든 캐릭터는 ‘내가 만든 AI와 시작’에서 고르거나 기존 채팅방 설정에서 ‘성인 로맨스’를 켭니다.
+  - 방별 표현 상한은 1 설렘, 2 플러팅, 3 입맞춤, 4 뜨거운 밤, 5 성인입니다. 기본값은 2입니다. 하트 메뉴에서 바꾸거나 방 설정에서 문체, 시작 관계, 내 역할과 경계를 편집하세요. 수위 변경 시 작성 중인 요청이 중지됩니다. 로맨스 방을 시작할 때는 Google 검색이 기본으로 꺼집니다.
+  - 수위는 대화 지침이며 Gemini의 응답을 보장하지 않습니다. API가 차단 상태를 돌려주면 앱에서 장면을 전환하고 자동으로 다시 호출하지 않습니다. 하트 메뉴에서 직접 장면을 넘길 수도 있습니다. 이전 대화와 사진은 기기에 보존하며 이후 요청에는 새 장면부터 보냅니다. 캐릭터의 기억과 방에 적어 둔 관계 및 경계는 유지됩니다.
 - **Python 탭**: iPad 안의 Python 3.12(BeeWare Python-Apple-support)로 스크립트를 쓰고 바로 실행합니다. 출력은 콘솔에, ■로 KeyboardInterrupt.
   프로젝트는 `Documents/Python/<이름>` 폴더 하나씩(파일 앱의 LAena › Python), 설정(id·시작 파일)은 그 안 `.laena.json`.
   ▶는 시작 파일을 프로젝트 폴더를 작업 폴더·import 위치로 해서 실행합니다. 폴더·zip·.py를 새 프로젝트로 가져올 수 있습니다.
@@ -83,6 +86,8 @@
    - 처음 실행하면 로컬 네트워크 접근을 묻습니다. 허용해야 Mac이 보입니다.
 4. 예전 PadDesk·Tiger connect iPad 앱은 지워도 됩니다. (PadDesk 비밀번호는 LAena에서 한 번 다시 입력)
 
+이 Mac에 보관한 iPad용 빌드가 있으면 iPad를 연결하고 `Tools/install-ipad.command`를 실행합니다. `build/iPad/LAena.zip`의 서명과 설치 대상을 확인한 뒤 업데이트합니다. 개발 서명이 만료된 경우 연결한 iPad용으로 Xcode에서 다시 빌드합니다. 설치 없이 확인하려면 `Tools/install-ipad.command --check`를 사용합니다.
+
 빌드만 확인하려면:
 
 ```bash
@@ -92,7 +97,7 @@ Tools/build-check.sh
 Gemini 요청 구성, 발화자 제한, 취소, 재시도 및 저장을 Mac에서 오프라인으로 검사하려면 다음 명령을 실행합니다.
 
 ```bash
-xcrun swiftc -parse-as-library LAena/Modules/AI/{AIModels,AIGemini,AIChatStore}.swift Tests/AIChatTests.swift -o /tmp/laena-ai-tests
+xcrun swiftc -parse-as-library LAena/Modules/AI/{AIModels,AIRomance,AIGemini,AIChatStore}.swift Tests/AIChatTests.swift -o /tmp/laena-ai-tests
 /tmp/laena-ai-tests
 ```
 

@@ -205,6 +205,22 @@ struct AIRoomEditor: View {
     @State private var create = false
     @State private var error = ""
     private var exists: Bool { store.room(value.id) != nil }
+    @State private var previousRomance: AIRomance?
+    @State private var previousSearch: Bool?
+
+    private var romanceEnabled: Binding<Bool> {
+        Binding(get: { value.romance != nil }, set: { enabled in
+            if enabled {
+                previousSearch = value.search
+                value.romance = previousRomance ?? AIRomance()
+                value.search = false
+            } else {
+                previousRomance = value.romance
+                value.romance = nil
+                if let previousSearch { value.search = previousSearch }
+            }
+        })
+    }
 
     var body: some View {
         NavigationStack {
@@ -235,6 +251,16 @@ struct AIRoomEditor: View {
                 } header: { Text("참여할 AI \(value.members.count)명") }
                 footer: {
                     Text("한 명을 고르면 1:1, 여러 명은 단체 채팅이 됩니다. 초대된 AI는 이 방의 최근 대화와 사진을 참고할 수 있어요.")
+                }
+                Section {
+                    Toggle(isOn: romanceEnabled) {
+                        Label("성인 로맨스", systemImage: "heart.fill")
+                    }.tint(.pink)
+                } footer: {
+                    Text("모두 성인인 역할극입니다. 켜면 이 방의 Google 검색이 꺼져요. 원할 때 다시 켤 수 있어요.")
+                }
+                if let romance = Binding($value.romance) {
+                    AIRomanceForm(value: romance)
                 }
                 Section {
                     Toggle("Google 검색", isOn: $value.search)

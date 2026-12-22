@@ -5,6 +5,7 @@ private actor MockChat {
     var turns: [AITurn] = []
     func reply(_ turn: AITurn) async throws -> AIResponse {
         turns.append(turn)
+        if turn.messages.last?.text == "거부" { throw AIChatFailure.rejected }
         if turn.messages.last?.text == "실패" { throw AIChatFailure.quota }
         if turn.messages.last?.text == "취소" { try? await Task.sleep(for: .seconds(3)) }
         return AIResponse(replies: [AIReply(profile: turn.speakers[0], text: "좋아!")])
@@ -115,5 +116,86 @@ struct AIChatTests {
         try reload.removeProfile(p)
         precondition(!FileManager.default.fileExists(atPath: avatar.path) && !FileManager.default.fileExists(atPath: photo.path))
         print("PASS 연속 전송 / 읽음·작성 중 / 수동 이어가기 / 취소·실패 / 재실행·사진 삭제")
+        try await romance()
+    }
+
+    @MainActor
+    private static func romance() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let mock = MockChat()
+        let story = AIRomanceStory.all[0]
+        precondition(Set(AIRomanceStory.all.map(\.id)).count == 6 && AIRomanceStory.all.allSatisfy {
+            $0.age >= 20 && $0.choices.count == 2 && !$0.persona.isEmpty
+        })
+        let legacy = AIProfile(name: "내 계정", handle: story.id)
+        let oldRoom = AIRoom(members: [legacy.id], messages: [AIMessage(name: "나", text: "기존 기록")])
+        let old = AIArchive(profiles: [legacy], rooms: [oldRoom])
+        let bytes = try JSONEncoder().encode(old)
+        precondition(!String(decoding: bytes, as: UTF8.self).contains("romance"))
+        try bytes.write(to: base.appending(path: "conversations.json"))
+        let app = AIChatStore(directory: base, readKey: { "test" }, transport: { turn, _ in try await mock.reply(turn) })
+        precondition(app.room(oldRoom.id)?.romance == nil && app.room(oldRoom.id)?.messages.first?.text == "기존 기록")
+        var settings = story.settings
+        settings.role = "여행 작가"
+        settings.boundaries = "질투 표현 제외"
+        settings.level = .adult
+        let id = try app.beginStory(story, settings: settings)
+        let newRoom = app.room(id)!
+        precondition(!newRoom.search && newRoom.messages.count == 1 && newRoom.messages[0].chapter == .opening)
+        var character = app.members(newRoom)[0]
+        precondition(character.handle != legacy.handle && character.id != legacy.id)
+        character.name = "편집한 이름"
+        try app.storeProfile(character, photo: nil)
+        let second = try app.beginStory(story, settings: story.settings)
+        precondition(second != id && app.room(second)?.members == [character.id] && app.archive.profiles.count == 2)
+        precondition(app.profile(character.id)?.name == "편집한 이름" && app.room(second)?.romance?.level == .flirt)
+        func turn(_ room: AIRoom) -> AITurn {
+            AITurn(room: room, members: app.members(room), user: "me", model: "gemini-3.8-flash", directory: base, continuing: false)
+        }
+        func prompt(_ room: AIRoom) throws -> String {
+            let request = try AIGemini.makeRequest(turn(room), key: "mock")
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            let instruction = body["systemInstruction"] as! [String: [[String: String]]]
+            return instruction["parts"]![0]["text"]!
+        }
+        var edited = newRoom
+        for level in AIRomanceLevel.allCases {
+            edited.romance?.level = level
+            edited.romance?.style = .chat
+            try app.storeRoom(edited)
+            let text = try prompt(app.room(id)!)
+            precondition(text.contains(level.detail) && text.contains(settings.role) && text.contains(settings.boundaries))
+            precondition(text.contains("메신저처럼") && text.contains(story.scene))
+        }
+        let ordinary = try prompt(oldRoom)
+        precondition(!ordinary.contains("친밀도 상한") && !ordinary.contains(story.scene))
+        let rejected = Data(#"{"candidates":[{"finishReason":"SAFETY"}]}"#.utf8)
+        do { _ = try AIGemini.parse(rejected, status: 200, turn: turn(edited)); fatalError() }
+        catch AIChatFailure.rejected {}
+        let refused = Data(#"{"promptFeedback":{"blockReason":"SAFETY"}}"#.utf8)
+        do { _ = try AIGemini.parse(refused, status: 200, turn: turn(edited)); fatalError() }
+        catch AIChatFailure.rejected {}
+        precondition(app.send("거부", photo: Data([8]), to: id))
+        try await Task.sleep(for: .milliseconds(850))
+        let cut = app.room(id)!
+        precondition(cut.messages.last?.chapter == .unavailable && cut.messages.count == 3)
+        precondition(!cut.messages[1].read && app.typing[id] == nil && app.failures[id] == nil)
+        let calls = await mock.turns
+        precondition(calls.count == 1 && turn(cut).messages.count == 1)
+        precondition(app.send("평범한 안부", photo: nil, to: id))
+        try await Task.sleep(for: .milliseconds(1100))
+        let newTurns = await mock.turns
+        precondition(newTurns.count == 2 && newTurns[1].messages.compactMap(\.photo).isEmpty)
+        precondition(!newTurns[1].messages.contains { $0.text == "거부" })
+        precondition(app.room(id)!.messages.count == 5 && app.room(id)!.messages.last?.text == "좋아!")
+        let after = try prompt(app.room(id)!)
+        precondition(!after.contains(story.scene) && after.contains(settings.relationship))
+        app.nextScene(id, description: "다음 날")
+        let restored = AIChatStore(directory: base, readKey: { nil })
+        precondition(restored.room(id)?.romance == edited.romance && restored.room(id)?.messages.last?.chapter == .transition)
+        precondition(restored.room(oldRoom.id)?.messages[0].text == "기존 기록")
+        print("PASS 이전 버전 보존 / 캐릭터와 계정 충돌 / 방별 수위 5단계 / 거절·장면 분리 / 사진 재전송 방지")
     }
 }

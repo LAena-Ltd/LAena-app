@@ -15,6 +15,10 @@ struct AIConversation: View {
     @FocusState private var focused: Bool
 
     private var people: [AIProfile] { store.members(room) }
+    private var story: AIRomanceStory? {
+        guard let id = room.romance?.storyID else { return nil }
+        return AIRomanceStory.all.first { $0.id == id }
+    }
     private var group: Bool { room.members.count > 1 }
     private var ready: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || photo != nil }
 
@@ -41,7 +45,11 @@ struct AIConversation: View {
                 }.buttonStyle(.plain)
             }
             ToolbarItemGroup(placement: .primaryAction) {
-                Button("참여자 초대", systemImage: "person.badge.plus") { editRoom(room) }
+                if let romance = room.romance {
+                    AIRomanceMenu(room: room, options: romance) { editRoom(room) }
+                } else {
+                    Button("참여자 초대", systemImage: "person.badge.plus") { editRoom(room) }
+                }
                 Menu {
                     Section("참여자 프로필") {
                         ForEach(people) { p in
@@ -51,7 +59,10 @@ struct AIConversation: View {
                     Section {
                         Button("채팅방 사진", systemImage: "photo.on.rectangle") { gallery = true }
                             .disabled(!room.messages.contains { $0.photo != nil })
-                        Button("참여자 및 방 설정", systemImage: "person.2") { editRoom(room) }
+                        Button("참여자 초대 및 방 설정", systemImage: "person.2") { editRoom(room) }
+                        if room.romance == nil {
+                            Button("성인 로맨스 설정", systemImage: "heart") { editRoom(room) }
+                        }
                         Button("AI 설정", systemImage: "gearshape") { settings() }
                     }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -87,8 +98,17 @@ struct AIConversation: View {
                         }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                     }
                     VStack(spacing: 10) {
-                        suggestion(group ? "다들 오늘 뭐 했어?" : "반가워! 너는 뭘 좋아해?", icon: "hand.wave")
-                        suggestion(group ? "이번 주말에 뭐 할지 같이 정해 보자" : "요즘 들을 만한 노래 추천해 줘", icon: "sparkles")
+                        if let romance = room.romance {
+                            if !romance.scene.isEmpty {
+                                Text(romance.scene).font(.subheadline).foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center).frame(maxWidth: 400)
+                            }
+                            suggestion("사실 오늘은 꼭 하고 싶은 말이 있었어.", icon: "heart")
+                            suggestion("지금 무슨 생각 하고 있어?", icon: "ellipsis.bubble")
+                        } else {
+                            suggestion(group ? "다들 오늘 뭐 했어?" : "반가워! 너는 뭘 좋아해?", icon: "hand.wave")
+                            suggestion(group ? "이번 주말에 뭐 할지 같이 정해 보자" : "요즘 들을 만한 노래 추천해 줘", icon: "sparkles")
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: max(0, proxy.size.height - 54))
@@ -120,23 +140,42 @@ struct AIConversation: View {
                                 .padding(.horizontal, 12).padding(.vertical, 6)
                                 .background(.quaternary, in: Capsule())
                         }
-                        AIMessageRow(message: message, profile: message.author.flatMap(store.profile),
-                                     openPhoto: { viewer = AIPhoto(id: $0) }, edit: editProfile)
-                            .contextMenu {
-                                if !message.text.isEmpty {
-                                    Button("복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
-                                    Menu("AI의 기억에 추가", systemImage: "bookmark") {
-                                        ForEach(people) { p in
-                                            Button(p.name) {
-                                                var draft = p
-                                                if !draft.knowledge.isEmpty { draft.knowledge += "\n" }
-                                                draft.knowledge += message.text
-                                                editProfile(draft)
+                        if message.chapter == .opening, let options = room.romance {
+                            VStack(spacing: 6) {
+                                Text(options.relationship).font(.subheadline.weight(.medium))
+                                Text(options.scene).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: 460).multilineTextAlignment(.center).padding(.vertical, 12)
+                        }
+                        if message.chapter?.isCut == true {
+                            AIChapterBreak(message: message)
+                        } else {
+                            AIMessageRow(message: message, profile: message.author.flatMap(store.profile),
+                                         romance: room.romance != nil,
+                                         openPhoto: { viewer = AIPhoto(id: $0) }, edit: editProfile)
+                                .contextMenu {
+                                    if !message.text.isEmpty {
+                                        Button("복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+                                        Menu("AI의 기억에 추가", systemImage: "bookmark") {
+                                            ForEach(people) { p in
+                                                Button(p.name) {
+                                                    var draft = p
+                                                    if !draft.knowledge.isEmpty { draft.knowledge += "\n" }
+                                                    draft.knowledge += message.text
+                                                    editProfile(draft)
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
+                        }
+                        if message.chapter == .opening, room.messages.count == 1, let story {
+                            VStack(spacing: 8) {
+                                ForEach(story.choices, id: \.self) { choice in
+                                    suggestion(choice, icon: "arrow.turn.down.right")
+                                }
+                            }.padding(.vertical, 10)
+                        }
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
@@ -173,8 +212,8 @@ struct AIConversation: View {
                 }
             } else if let last = room.messages.last, last.mine && !last.read {
                 Button("다시 답장 받기", systemImage: "arrow.clockwise") { store.resume(room.id) }.font(.footnote)
-            } else if group && !room.messages.isEmpty && !focused {
-                Button("대화 이어가기", systemImage: "bubble.left.and.bubble.right") {
+            } else if (group || room.romance != nil) && !room.messages.isEmpty && !focused {
+                Button(room.romance == nil ? "대화 이어가기" : "장면 이어가기", systemImage: "bubble.left.and.bubble.right") {
                     if caption.hasDirectAPIKey { store.resume(room.id) } else { settings() }
                 }.font(.footnote.weight(.medium))
             }
@@ -266,6 +305,7 @@ private struct AITypingDots: View {
 private struct AIMessageRow: View {
     let message: AIMessage
     let profile: AIProfile?
+    let romance: Bool
     let openPhoto: (UUID) -> Void
     let edit: (AIProfile) -> Void
 
@@ -292,7 +332,7 @@ private struct AIMessageRow: View {
                             }.accessibilityLabel("사진 크게 보기")
                         }
                         if !message.text.isEmpty {
-                            Text(verbatim: message.text)
+                            messageBody
                                 .textSelection(.enabled).multilineTextAlignment(.leading)
                                 .foregroundStyle(message.mine ? Color.black : Color.primary)
                                 .padding(.horizontal, 14).padding(.vertical, 10)
@@ -306,6 +346,22 @@ private struct AIMessageRow: View {
             }.frame(maxWidth: 530, alignment: message.mine ? .trailing : .leading)
             if !message.mine { Spacer(minLength: 24) }
         }
+    }
+
+    private var messageBody: Text {
+        guard romance, !message.mine, message.text.contains("*") else { return Text(verbatim: message.text) }
+        let parts = message.text.components(separatedBy: "*")
+        guard parts.count % 2 == 1 else { return Text(verbatim: message.text) }
+        var result = AttributedString()
+        for (i, part) in parts.enumerated() {
+            var span = AttributedString(part)
+            if i % 2 == 1 {
+                span.font = .body.italic()
+                span.foregroundColor = .secondary
+            }
+            result.append(span)
+        }
+        return Text(result)
     }
 
     private var timestamp: some View {

@@ -10,6 +10,7 @@ struct AIProfile: Identifiable, Codable, Sendable {
     var avatar: UUID?
     var color = 0
     var symbol = "face.smiling.fill"
+    var storyID: String?
 
     var mention: String { "@" + handle }
 
@@ -44,7 +45,8 @@ struct AIMessage: Identifiable, Codable, Sendable {
     var photo: UUID?
     var read = false
     var references: AIReferences?
-    var mine: Bool { author == nil }
+    var chapter: AIChapter?
+    var mine: Bool { author == nil && chapter == nil }
     var preview: String { photo == nil ? text : (text.isEmpty ? "사진" : "사진 · \(text)") }
 }
 
@@ -56,6 +58,7 @@ struct AIRoom: Identifiable, Codable, Sendable {
     var limit = 3
     var messages: [AIMessage] = []
     var updated = Date()
+    var romance: AIRomance?
 }
 
 struct AIArchive: Codable {
@@ -76,6 +79,8 @@ struct AITurn: Sendable {
     let limit: Int
     let search: Bool
     let continuing: Bool
+    let romance: AIRomance?
+    let afterCut: Bool
     let user: String
     let model: String
     let directory: URL
@@ -86,7 +91,15 @@ struct AITurn: Sendable {
         self.model = model
         self.directory = directory
         self.continuing = continuing
-        messages = Array(room.messages.suffix(32))
+        romance = room.romance
+        // 전환 이전 기록은 기기에만 남긴다. 거부된 장면의 글과 사진도 다음 요청에 싣지 않는다.
+        if let cut = room.messages.lastIndex(where: { $0.chapter?.isCut == true }) {
+            messages = Array(room.messages[cut...].suffix(32))
+            afterCut = true
+        } else {
+            messages = Array(room.messages.suffix(32))
+            afterCut = false
+        }
         search = room.search
         let tokens = Set((room.messages.last?.text ?? "").lowercased().split {
             !$0.isLetter && !$0.isNumber && $0 != "@" && $0 != "_"
