@@ -20,22 +20,25 @@ enum AIGemini {
 
     static func makeRequest(_ turn: AITurn, key: String) throws -> URLRequest {
         guard !turn.speakers.isEmpty else { throw AIChatFailure.empty }
-        let group = turn.speakers.count > 1
         let collect = turn.memory.collecting
         let people = turn.speakers.map {
             ["id": $0.handle, "name": $0.name, "bio": $0.bio, "persona": $0.persona, "knowledge": turn.memory.paused.contains($0.id) ? "" : $0.knowledge,
              "voiceExample": $0.voice ?? "", "userNickname": $0.nickname ?? ""]
         }
         let roster = String(decoding: try JSONEncoder().encode(people), as: UTF8.self)
-        var rule = group ? """
-            대화 주제, 직전 화자, 호명, 관심사와 관계를 보고 지금 말할 사람을 1~\(turn.limit)명 선택해.
-            한 명이면 자연스러운 상황에서는 한 명만. 모두에게 물어보거나 서로 수다를 떨 때는 여러 명이 앞 답장을 읽고
-            대꾸하듯 이어 가. 각자 한 번씩만, 같은 의견을 반복하지 마. speaker는 아래 id 그대로 써.
-            """ : "아래 한 명의 입장에서 답장 본문만 써. 이름표나 JSON은 쓰지 마."
+        var rule: String
+        if turn.speakers.count > 1 {
+            rule = """
+                대화 주제, 직전 화자, 호명, 관심사와 관계를 보고 지금 말할 사람을 1~\(turn.limit)명 선택해.
+                한 명이면 자연스러운 상황에서는 한 명만. 모두에게 물어보거나 서로 수다를 떨 때는 여러 명이 앞 답장을 읽고
+                대꾸하듯 이어 가. 각자 한 번씩만, 같은 의견을 반복하지 마. speaker는 아래 id 그대로 써.
+                """
+        } else if turn.structuredReply {
+            rule = "답장 한 개를 배열에 넣어. speaker는 아래 id, text는 인물의 대사만 써."
+        } else {
+            rule = "아래 한 명의 입장에서 답장 본문만 써. 이름표나 JSON은 쓰지 마."
+        }
         if collect {
-            if !group {
-                rule = "답장 한 개를 배열에 넣어. speaker는 아래 id, text는 인물의 실제 답장만 있어야 해."
-            }
             let allowed = turn.speakers.filter { turn.memory.owners.contains($0.id) }.map(\.handle).joined(separator: ", ")
             rule += """
 
@@ -50,13 +53,30 @@ enum AIGemini {
         let search = turn.search
             ? "최신 정보나 확인이 필요한 사실, 검색 요청에는 Google 검색을 활용해. 사적인 대화 내용은 검색어에 넣지 마."
             : "검색은 꺼져 있어. 웹을 봤다고 주장하지 마."
-        let style = turn.romance?.instruction(afterCut: turn.afterCut, mode: turn.playMode) ?? """
-            일상 답장은 한두 문장, 구체적인 질문에만 더 자세히. 사용자 발언을 만들어 내거나 상황을 해설하지 마.
-            """
+        let style = turn.romance?.instruction(afterCut: turn.afterCut, mode: turn.playMode, isGroup: turn.isGroup) ?? ""
+        let medium: String
+        if turn.isGroup {
+            medium = """
+                디스코드처럼 각자 다른 장소에서 온라인으로 접속한 단체 채팅방이야. 한 명만 호명돼도 이 설정을 유지해.
+                채팅에 올라온 메시지와 첨부로만 상대의 현재 상황을 알 수 있어. 같은 공간에 있거나 상대를 직접 보고 듣는 것처럼 행동하지 마.
+                이전 기록에 함께한 장면이 있어도 지금은 온라인이야. 지문, 행동 묘사, 연극식 독백 없이 실제로 전송할 메시지만 써.
+                짧은 반응, 농담, 이모지는 각자 말투에 맞게. 사용자 대신 말하지 마. 구체적인 질문에는 충분히 설명해.
+                """
+        } else if turn.usesActions {
+            medium = """
+                둘만의 개인 스토리야. 장면의 시간과 장소, 둘 사이의 거리와 손에 든 물건이 자연스럽게 이어지도록 해.
+                매 답장의 action에는 지금 네 인물이 실제로 하는 구체적 동작 하나를 현재형 한 문장으로 써. 괄호는 앱이 붙여.
+                직전 말이나 주변 물건에 반응하는 손짓, 시선, 표정, 움직임으로 감정을 보여 줘. 추상적인 감정 해설과 같은 몸짓의 반복은 피해.
+                text에는 그 순간 인물이 하는 대사만 한두 문장으로 써. 행동을 반복하거나 따옴표, 이름표, 별표를 붙이지 마.
+                기록의 (행동)은 소리 내어 한 말이 아니야. 사용자가 적은 동작은 그 사람의 행동으로 받아들이고 다음 반응은 사용자가 정하도록 남겨 둬.
+                """
+        } else {
+            medium = "실제 메신저처럼 짧은 메시지만 한두 문장. 지문, 행동 묘사, 이름표 없이 작성하고 사용자 대신 말하지 마. 구체적인 질문에는 충분히 설명해."
+        }
         let scope = turn.playMode == .roleplay
             ? "미성년 인물이 참여 중이야. 연령에 맞게 비성적인 대화와 장면을 유지해." : ""
         let identity: String
-        if turn.members.count == 1, let person = turn.speakers.first {
+        if !turn.isGroup, let person = turn.speakers.first {
             identity = """
                 1:1 대화야. 너는 \(person.name) (\(person.mention))이고 상대는 사용자 한 명뿐이야.
                 model 기록은 네가 이미 보낸 말이야. 자기 질문에 답하거나 자신을 상대방처럼 부르지 마.
@@ -67,11 +87,12 @@ enum AIGemini {
             identity = "단체방 참여 AI는 \(names). 이전 model 발언은 표시된 AI가 한 말이야. 답할 수 있는 id로만 말하고 스스로에게 대답하지 마."
         }
         let instruction = """
-            지금은 메신저 채팅방이야. 사용자는 \(turn.user). 현재 시각은 \(Date().formatted(date: .complete, time: .shortened)).
+            사용자는 \(turn.user). 현재 시각은 \(Date().formatted(date: .complete, time: .shortened)).
             \(identity)
             \(rule)
             각자의 말투와 설정을 지키고 상대의 언어로 자연스럽게 대화해. 기본은 한국어.
             \(style)
+            \(medium)
             \(scope)
             voiceExample은 말투 참고용이야. 그대로 옮기거나 과거에 했던 말로 취급하지 마. userNickname은 이 인물이 사용자를 부르는 호칭이야.
             등장인물의 성격과 지금의 화제를 우선하고 특정 줄거리, 자주 쓰는 대사나 정해진 결말을 강요하지 마.
@@ -135,18 +156,23 @@ enum AIGemini {
         parts.append(["text": task])
         contents.append(["role": role, "parts": parts])
         var config: [String: Any] = ["maxOutputTokens": 4096]
-        if group || collect {
+        if turn.structuredReply {
+            var required = ["speaker", "text"]
             var fields: [String: Any] = [
                 "speaker": ["type": "string", "enum": turn.speakers.map(\.handle)] as [String: Any],
                 "text": ["type": "string"]
             ]
+            if turn.usesActions {
+                required.append("action")
+                fields["action"] = ["type": "string", "description": "이 인물이 지금 하는 구체적인 동작 한 문장. 대사와 괄호 제외."]
+            }
             if collect {
                 fields["kind"] = ["type": "string", "enum": AIMemoryKind.allCases.map(\.rawValue)] as [String: Any]
                 fields["memory"] = ["type": "string"]
                 fields["affinity"] = ["type": "integer"]
             }
             let item: [String: Any] = [
-                "type": "object", "required": ["speaker", "text"], "properties": fields
+                "type": "object", "required": required, "properties": fields
             ]
             config["responseMimeType"] = "application/json"
             config["responseJsonSchema"] = ["type": "array", "items": item, "minItems": 1, "maxItems": turn.limit] as [String: Any]
@@ -199,22 +225,25 @@ enum AIGemini {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty else { throw AIChatFailure.empty }
         var replies: [AIReply] = []
-        if turn.speakers.count == 1 && !turn.memory.collecting {
-            replies.append(AIReply(profile: turn.speakers[0], text: text))
+        if !turn.structuredReply {
+            guard let speaker = turn.speakers.first else { throw AIChatFailure.empty }
+            replies.append(AIReply(profile: speaker, text: text))
         } else {
             struct Line: Decodable {
                 let speaker: String
                 let text: String
+                let action: String?
                 let kind: String?
                 let memory: String?
                 let affinity: Int?
 
-                enum CodingKeys: CodingKey { case speaker, text, kind, memory, affinity }
+                enum CodingKeys: CodingKey { case speaker, text, action, kind, memory, affinity }
 
                 init(from decoder: Decoder) throws {
                     let row = try decoder.container(keyedBy: CodingKeys.self)
                     speaker = try row.decode(String.self, forKey: .speaker)
                     text = try row.decode(String.self, forKey: .text)
+                    action = try? row.decode(String.self, forKey: .action)
                     // 메모 형식이 잘못돼도 유효한 채팅 본문은 유지한다.
                     kind = try? row.decode(String.self, forKey: .kind)
                     memory = try? row.decode(String.self, forKey: .memory)
@@ -233,7 +262,8 @@ enum AIGemini {
                    let memory = line.memory, memory.count <= 160, AIMemoryNote.eligible(memory) {
                     note = AIMemoryNote(kind: kind, text: memory, affinity: line.affinity ?? 0)
                 }
-                replies.append(AIReply(profile: profile, text: body, note: note))
+                let message = turn.usesActions ? AIStoryText.compose(action: line.action ?? "", dialogue: body) : body
+                replies.append(AIReply(profile: profile, text: message, note: note))
                 if replies.count == turn.limit { break }
             }
         }

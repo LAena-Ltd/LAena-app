@@ -119,6 +119,7 @@ struct AIChatTests {
         precondition(!FileManager.default.fileExists(atPath: avatar.path) && !FileManager.default.fileExists(atPath: photo.path))
         print("PASS 연속 전송 / 읽음·작성 중 / 수동 이어가기 / 취소·실패 / 재실행·사진 삭제")
         try await romance()
+        try storyActions()
         try await freeChat()
         try builtInManagement()
         try await longTermMemory()
@@ -206,6 +207,66 @@ struct AIChatTests {
     }
 
     @MainActor
+    private static func storyActions() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let people = AIProfile.examples()
+        let haru = people[0]
+        let old = AIRoom(members: [haru.id], messages: [AIMessage(name: "나", text: "기존 대화")],
+                         romance: AIRomance(style: .chat, relationship: "친구"))
+        let legacy = AIArchive(profiles: people, rooms: [old], memory: AIMemoryBook(), storyStyleVersion: nil)
+        try JSONEncoder().encode(legacy).write(to: directory.appending(path: "conversations.json"))
+        let store = AIChatStore(directory: directory, readKey: { nil })
+        var dm = store.room(old.id)!
+        precondition(dm.usesActions && dm.messages.first?.text == "기존 대화" && dm.romance?.relationship == "친구")
+        for story in AIRomanceStory.all {
+            let id = try store.beginStory(story, settings: story.settings)
+            precondition(store.room(id)!.messages.first!.text == "(\(story.action))\n\(story.opening)")
+            precondition(story.openingText(.chat) == story.opening)
+        }
+        func required(_ turn: AITurn) throws -> [String] {
+            let request = try AIGemini.makeRequest(turn, key: "mock")
+            let json = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            let config = json["generationConfig"] as! [String: Any]
+            let schema = config["responseJsonSchema"] as? [String: Any]
+            let item = schema?["items"] as? [String: Any]
+            return item?["required"] as? [String] ?? []
+        }
+        dm.messages = [AIMessage(name: "나", text: "(창가에 앉는다) 무슨 곡이야?", memoryOwners: [haru.id])]
+        let sample = #"[{"speaker":"haru","action":"(이어폰 한쪽을 내민다.)","text":"같이 들을래?","kind":"event","memory":"사용자와 음악을 들었다."}]"#
+        for enabled in [false, true] {
+            dm.memoryEnabled = enabled
+            let turn = store.makeTurn(dm)
+            let fields = try required(turn)
+            precondition(turn.usesActions && fields.contains("action") && turn.memory.collecting == enabled)
+            let reply = try AIGemini.parse(payload(sample), status: 200, turn: turn)
+            precondition(reply.replies.count == 1 && reply.replies[0].text == "(이어폰 한쪽을 내민다.)\n같이 들을래?")
+            precondition((reply.replies[0].note != nil) == enabled)
+        }
+        var group = dm
+        group.members.append(people[1].id)
+        group.messages = [AIMessage(name: "나", text: "안녕!")]
+        let multi = store.makeTurn(group)
+        let fields = try required(multi)
+        let response = try AIGemini.parse(payload(sample), status: 200, turn: multi)
+        precondition(multi.isGroup && !fields.contains("action") && response.replies[0].text == "같이 들을래?")
+        group.messages.append(AIMessage(author: people[1].id, name: "루카", text: "다들 뭐 해?"))
+        let next = store.makeTurn(group)
+        precondition(next.speakers.count == 1 && next.isGroup && !next.usesActions)
+        let nextRequest = try AIGemini.makeRequest(next, key: "mock")
+        precondition(String(decoding: nextRequest.httpBody!, as: UTF8.self).contains("각자 다른 장소에서 온라인"))
+        try store.setEnabled(false, keys: [people[1].builtInKey!])
+        let partial = store.makeTurn(group)
+        precondition(partial.members.count == 1 && partial.isGroup && !partial.usesActions)
+        dm.romance?.style = .chat
+        try store.storeRoom(dm)
+        let restored = AIChatStore(directory: directory, readKey: { nil })
+        precondition(restored.room(dm.id)?.romance?.style == .chat)
+        print("PASS 기존 개인 스토리 전환 / 행동과 대사 한 메시지 / 메모 동시 수집 / 온라인 단체방·이어가기 / 문체 저장")
+    }
+
+    @MainActor
     private static func freeChat() async throws {
         let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }
@@ -216,7 +277,8 @@ struct AIChatTests {
         let ordinary = try store.freeChat(with: own.id, romance: false)
         let personal = try store.freeChat(with: own.id, romance: true)
         let empty = store.room(personal)!
-        precondition(ordinary != personal && empty.romance?.style == .chat && !empty.search)
+        precondition(ordinary != personal && empty.usesActions && !empty.search)
+        precondition(!store.room(ordinary)!.usesActions)
         precondition(empty.messages.isEmpty && empty.romance?.relationship == "" && empty.romance?.scene == "")
         let reopen = try store.freeChat(with: own.id, romance: true)
         precondition(reopen == personal)
@@ -296,7 +358,8 @@ struct AIChatTests {
             precondition(turn.speakers.map(\.id) == [again.id] && turn.playMode == .roleplay)
             let request = try AIGemini.makeRequest(turn, key: "test")
             let body = String(decoding: request.httpBody!, as: UTF8.self)
-            precondition(body.contains("탐정단 동료") && body.contains("별표 사이") && body.contains("비성적인"))
+            precondition(body.contains("탐정단 동료") && body.contains("각자 다른 장소에서 온라인") && body.contains("비성적인"))
+            precondition(!turn.usesActions && !body.contains("개인 스토리"))
             precondition(!body.contains("친밀도 상한") && !body.contains(AIRomanceLevel.adult.detail))
             var change = AIRoom(members: [again.id], messages: [AIMessage(name: "나", text: "이전 장면", photo: UUID())],
                                 romance: AIRomance(level: .adult))

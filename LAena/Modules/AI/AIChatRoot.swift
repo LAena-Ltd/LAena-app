@@ -29,8 +29,8 @@ struct AIChatRoot: View {
     private var rooms: [AIRoom] {
         store.rooms.filter { room in
             switch filter {
-            case .direct where store.members(room).count != 1: return false
-            case .group where store.members(room).count < 2: return false
+            case .direct where room.isGroup: return false
+            case .group where !room.isGroup: return false
             case .role where room.romance == nil: return false
             default: break
             }
@@ -310,7 +310,7 @@ private struct AIRoomRow: View {
                        store.profiles.contains(where: { $0.id != person.id && $0.name == person.name }) {
                         Text(person.mention).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    if store.members(room).count > 1 {
+                    if room.isGroup {
                         Text("\(store.members(room).count + 1)").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)

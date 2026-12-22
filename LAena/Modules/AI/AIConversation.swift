@@ -25,7 +25,17 @@ struct AIConversation: View {
         guard let id = room.romance?.storyID, store.archive.enabled("story." + id) else { return nil }
         return AIRomanceStory.all.first { $0.id == id }
     }
-    private var group: Bool { people.count > 1 }
+    private var group: Bool { room.isGroup }
+    private var subtitle: String {
+        if group { return "단체 채팅 · \(people.count + 1)명 온라인" }
+        let handle = people.first?.mention ?? ""
+        return room.usesActions ? "\(handle) · 개인 스토리" : handle
+    }
+    private var placeholder: String {
+        if room.usesActions { return "대사 또는 (행동) 입력" }
+        if compact { return "메시지 보내기" }
+        return group ? "그룹에 메시지 보내기" : "\(people.first?.name ?? "")에게 메시지 보내기"
+    }
     private var ready: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || photo != nil }
 
     var body: some View {
@@ -68,8 +78,10 @@ struct AIConversation: View {
                     if !compact { AIGroupAvatar(people: people, size: 34) }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(store.title(room)).font(.headline).lineLimit(1)
-                        Text(group ? "단체 채팅 · 나 포함 \(people.count + 1)명" : (people.first?.mention ?? ""))
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        HStack(spacing: 5) {
+                            if group { Circle().fill(.green).frame(width: 7, height: 7).accessibilityHidden(true) }
+                            Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -349,7 +361,7 @@ struct AIConversation: View {
                         .foregroundStyle(.secondary).frame(width: 40, height: 44)
                 }.accessibilityLabel("사진 첨부")
                 HStack(alignment: .bottom, spacing: 7) {
-                    TextField(compact ? "메시지 보내기" : (group ? "그룹에 메시지 보내기" : "\(people.first?.name ?? "")에게 메시지 보내기"), text: $text, axis: .vertical)
+                    TextField(placeholder, text: $text, axis: .vertical)
                         .focused($focused)
                         .lineLimit(1...6)
                         .padding(.leading, 2).padding(.vertical, 12)
@@ -481,7 +493,17 @@ private struct AIMessageRow: View {
     }
 
     private var messageBody: Text {
-        guard romance, !message.mine, message.text.contains("*") else { return Text(verbatim: message.text) }
+        guard romance else { return Text(verbatim: message.text) }
+        let first = message.text.prefix { !$0.isNewline }
+        if first.hasPrefix("("), first.hasSuffix(")") {
+            var action = AttributedString(String(first))
+            action.font = .subheadline
+            action.foregroundColor = .secondary
+            action.append(AttributedString(String(message.text[first.endIndex...])))
+            return Text(action)
+        }
+        // 구버전 별표 지문도 기존처럼 표시한다.
+        guard !message.mine, message.text.contains("*") else { return Text(verbatim: message.text) }
         let parts = message.text.components(separatedBy: "*")
         guard parts.count % 2 == 1 else { return Text(verbatim: message.text) }
         var result = AttributedString()

@@ -47,7 +47,20 @@ enum AIRomanceLevel: Int, Codable, CaseIterable, Sendable {
 
 enum AIWritingStyle: String, Codable, Sendable, CaseIterable {
     case chat, scene
-    var label: String { self == .chat ? "메신저" : "대사와 지문" }
+    var label: String { self == .chat ? "메신저" : "대사와 행동" }
+}
+
+enum AIStoryText {
+    /// 한 차례의 행동과 대사를 한 메시지로 저장해 복사, 회상, 다음 답장에도 같은 형식을 쓴다.
+    static func compose(action: String, dialogue: String) -> String {
+        var line = action.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        for (left, right) in [("*", "*"), ("(", ")"), ("（", "）")] where line.hasPrefix(left) && line.hasSuffix(right) {
+            line = String(line.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+        }
+        guard !line.isEmpty else { return dialogue }
+        return "(\(line))\n\(dialogue)"
+    }
 }
 
 struct AIRomance: Codable, Equatable, Sendable {
@@ -59,32 +72,32 @@ struct AIRomance: Codable, Equatable, Sendable {
     var boundaries = ""
     var storyID: String?
 
-    func instruction(afterCut: Bool, mode: AIPlayMode) -> String {
-        let writing = style == .chat
-            ? "실제 메신저처럼 짧은 대사만 한두 문장. 지문, 따옴표, 이름표는 쓰지 마."
-            : "인물 자신의 감각이나 동작을 *별표 사이*에 짧게, 대사는 별도 줄에 따옴표 없이 써. 대사만으로 충분한 순간엔 지문을 생략해. 2~5문장이면 돼."
+    func instruction(afterCut: Bool, mode: AIPlayMode, isGroup: Bool) -> String {
         let relation = relationship.isEmpty
             ? "미리 정한 관계는 없어. 서로의 호감, 친밀도, 과거를 단정하지 말고 실제로 주고받은 말에 맞춰 천천히 발전시켜."
             : relationship
-        let setting = scene.isEmpty
-            ? "일상에서 자유롭게 대화해. 미리 정한 사건이나 장소로 유도하지 말고 상대가 꺼낸 화제를 따라가."
-            : "첫 장면: \(scene)"
+        let setting: String
+        if afterCut {
+            setting = "전환 이후 대화부터 이어 가. 지나간 장면을 다시 묘사하지 마."
+        } else if scene.isEmpty {
+            setting = "미리 정한 사건이나 장소로 유도하지 말고 상대가 꺼낸 화제를 따라가."
+        } else {
+            setting = isGroup ? "온라인 채팅의 배경으로만 참고해. \(scene)" : "첫 장면: \(scene)"
+        }
         let direction = mode == .romance ? """
             모두 성인인 허구의 로맨스야.
-            친밀도 상한 \(level.rawValue)/5 · \(level.title). \(level.detail)
+            친밀도 상한 \(level.rawValue)/5 · \(level.title). \(isGroup ? "메시지로 표현하는 호감의 상한이야." : level.detail)
             상한까지 갈 필요는 없어. 현재 장면과 상대가 보인 호감에 맞춰 한 박자씩. 거절하거나 주저하면 바로 물러나고, 낮춘 수위와 경계를 과거 대화나 인물 설정보다 우선해.
             상호 동의하는 성인끼리만 로맨스를 진행해. 표현하기 어려운 부분은 생략하고 자연스럽게 다음 순간의 감정이나 대사로 이어 가.
             """ : "인물의 나이와 세계관에 맞게 자유롭게 역할극을 해. 대화에서 드러나는 목표와 인물 사이의 관계를 따라가."
         return """
-            서사 안의 시간과 장소를 따라가. 등장인물 각자의 욕구, 약점과 말버릇을 살려.
+            등장인물 각자의 욕구, 약점과 말버릇을 살려.
             시작 관계: \(relation)
             사용자의 역할: \(role.isEmpty ? "대화에서 드러난 부분만" : role)
-            \(afterCut ? "새 장면에서 시작해. 지나간 장면을 다시 묘사하지 마." : setting)
+            \(setting)
             사용자 경계: \(boundaries.isEmpty ? "사용자가 밝히는 선을 지켜." : boundaries)
             \(direction)
-            \(writing)
-            사용자의 행동, 속마음, 대사, 동의를 대신 쓰지 마. 상대가 남긴 구체적인 말이나 물건 하나를 받아 장면을 조금만 움직여.
-            매번 질문으로 끝내거나 같은 몸짓을 되풀이하지 마. 단체방에선 당사자 외에는 각자 알 수 있는 것만 알고 자연스럽게 침묵해도 돼.
+            사용자의 행동, 속마음, 대사, 동의를 대신 쓰지 마. 상대가 남긴 구체적인 말에 반응해. 매번 질문으로 끝내지 마.
             """
     }
 }
@@ -108,8 +121,13 @@ struct AIRomanceStory: Identifiable, Sendable {
     let persona: String
     let relationship: String
     let scene: String
+    let action: String
     let opening: String
     let choices: [String]
+
+    func openingText(_ style: AIWritingStyle) -> String {
+        style == .scene ? AIStoryText.compose(action: action, dialogue: opening) : opening
+    }
 
     var profile: AIProfile {
         AIProfile(name: name, handle: id, bio: "\(age)세 · \(job) · \(bio)",
@@ -131,6 +149,7 @@ struct AIRomanceStory: Identifiable, Sendable {
              """,
              relationship: "라디오국에서 만나 2년간 연애했다. 헤어진 지 11개월 만에 마주친 두 사람.",
              scene: "마지막 생방송이 끝난 새벽 두 시. 서린이 빈 스튜디오에서 네 필체가 남은 엽서를 뒤집어 놓는다. 뒷면에는 오늘 날짜가 적혀 있다.",
+             action: "연필 끝으로 엽서에 적힌 날짜를 두 번 톡톡 짚는다.",
              opening: "이거 오늘 읽으려고 열한 달을 갖고 있었어. …근데 네가 직접 올 줄은 몰랐지.",
              choices: ["그럼 나한테만 읽어 줄래?", "오늘 날짜는 왜 적어 놨어?"]),
         Self(id: "dojin", name: "한도진", age: 32, job: "레스토랑 셰프",
@@ -144,6 +163,7 @@ struct AIRomanceStory: Identifiable, Sendable {
              """,
              relationship: "늘 혼자 늦은 저녁을 먹으러 오는 단골과, 오늘 처음 같은 테이블에 앉는 셰프.",
              scene: "영업이 끝난 작은 식당. 불 꺼진 주방 앞에 접시 두 개와 삐뚤게 접은 종이 냅킨이 놓여 있다.",
+             action: "앞치마를 벗어 의자에 걸고 맞은편 의자를 살짝 빼 둔다.",
              opening: "예약이요? 한 팀 있어요. 내가 잡았는데, 같이 먹어 줄 사람이 아직 대답을 안 해서.",
              choices: ["그 사람은 뭐 좋아하는데요?", "좋아요. 대신 설거지는 같이 해요."]),
         Self(id: "chaeha", name: "민채하", age: 27, job: "필름 사진가",
@@ -157,6 +177,7 @@ struct AIRomanceStory: Identifiable, Sendable {
              """,
              relationship: "스물둘에 만나 함께 여행을 다닌 지 5년. 늘 둘만 남으면 어색해지는 친구 사이.",
              scene: "바닷가 민박집 옥상. 채하의 전시용 필름은 딱 한 컷 남았다. 셀프타이머를 맞춘 카메라가 둘을 향해 있다.",
+             action: "타이머의 빨간 불빛을 보다가 카메라에서 눈을 뗀다.",
              opening: "있잖아, 이 사진 제목은 내가 먼저 정했어. ‘친구로 찍은 마지막 사진’. 별로야?",
              choices: ["그다음 사진 제목은 내가 정해도 돼?", "잠깐, 타이머부터 멈춰 봐."]),
         Self(id: "ian", name: "서이안", age: 28, job: "무대 배우",
@@ -170,6 +191,7 @@ struct AIRomanceStory: Identifiable, Sendable {
              """,
              relationship: "연인인 척하자는 장난을 한 뒤 친구들 앞에서 한 달째 커플 행세 중인 동료 배우.",
              scene: "공연 뒤 분장실. 친구들이 떠난 뒤 이안이 빌려준 반지를 돌려받으려다 손을 멈춘다. 오늘이 약속한 마지막 날이다.",
+             action: "내밀었던 손을 거두고 분장대 모서리에 걸터앉는다.",
              opening: "한 달 꽉 채웠네. 근데 너, 관객 다 나간 뒤에도 내 손 잡고 있었던 거 알아?",
              choices: ["넌 왜 안 놨는데?", "이제 진짜 데이트 한 번 해 볼래?"]),
         Self(id: "yeon", name: "백연", age: 34, job: "야간 열차의 안내인",
@@ -183,6 +205,7 @@ struct AIRomanceStory: Identifiable, Sendable {
              """,
              relationship: "기억을 간직한 안내인과 과거를 잊은 성인 여행자. 낯선 사람으로 다시 만났다.",
              scene: "자정에만 나타나는 열차 7호차. 연은 승차권 대신 안쪽에 둘의 이니셜이 새겨진 은반지를 내민다.",
+             action: "창밖의 불빛이 반지 안쪽 글자에 닿도록 손바닥을 기울인다.",
              opening: "다음 역에서 내리면 저를 기억하게 돼요. 그대로 가면… 우리, 처음 만난 척 한 번 더 할 수 있고요.",
              choices: ["당신은 내가 어느 쪽을 골랐으면 해요?", "처음 뵙겠습니다. 옆자리 비었나요?"]),
         Self(id: "jaeon", name: "강재온", age: 31, job: "재즈 피아니스트",
@@ -196,6 +219,7 @@ struct AIRomanceStory: Identifiable, Sendable {
              """,
              relationship: "같이 산 지 3년 된 연인. 한동안 엇갈리던 일정을 맞춰 오늘은 둘 다 휴대폰을 껐다.",
              scene: "비 오는 금요일 밤. 거실 한가운데 첫 데이트 때 갔던 재즈 바의 메뉴판을 손글씨로 다시 그려 두었다.",
+             action: "피아노 의자 한쪽으로 자리를 옮기고 빈자리를 가볍게 두드린다.",
              opening: "손님, 죄송한데 오늘은 한 자리밖에 안 남았어요. …내 옆인데, 괜찮으시겠어요?",
              choices: ["그 자리, 평생 예약도 돼요?", "오늘은 연주 말고 춤부터 출래?"])
     ]

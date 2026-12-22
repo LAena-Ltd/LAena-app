@@ -21,6 +21,10 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.7.3", date: "2026년 12월 19일", changes: [
+            .init(kind: .new, module: .ai, text: "개인 스토리에서 캐릭터의 행동이 대사 위에 괄호로 표시돼요. 방 설정에서 ‘메신저’와 ‘대사와 행동’을 선택할 수 있어요."),
+            .init(kind: .improved, module: .ai, text: "단체 채팅에서는 각자 온라인으로 접속해 메시지만 주고받아요. 한 명만 불러도 단체방 설정이 유지돼요."),
+        ]),
         LAenaRelease(version: "1.7.2", date: "2026년 12월 19일", changes: [
             .init(kind: .fixed, module: .ai, text: "1:1에서 AI는 답한 뒤 내 메시지를 기다려요. 단체 대화를 이어갈 때는 직전 화자를 제외해요."),
             .init(kind: .improved, module: .ai, text: "대화 목록을 하나로 합치고 메시지는 시간순으로 왼쪽에 정렬했어요. 왼쪽 위 ‘LAena AI’에서 다른 앱으로 이동하거나 화면 모드를 바꿀 수 있어요."),

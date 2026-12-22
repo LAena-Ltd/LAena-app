@@ -31,6 +31,7 @@ final class AIChatStore {
             if FileManager.default.fileExists(atPath: index.path) {
                 archive = try JSONDecoder().decode(AIArchive.self, from: Data(contentsOf: index))
                 archive.identifyLegacyExamples()
+                archive.upgradeStoryStyle()
                 if archive.memory == nil {
                     archive.memory = AIMemoryBook.importing(archive)
                     try save(archive)
@@ -241,7 +242,7 @@ final class AIChatStore {
             $0.wasGroup != true && $0.members == [id] && ($0.romance != nil) == romance && $0.romance?.storyID == nil &&
             $0.messages.first?.chapter != .opening
         }) { return room.id }
-        let room = AIRoom(members: [id], search: !romance, romance: romance ? AIRomance(style: .chat) : nil)
+        let room = AIRoom(members: [id], search: !romance, romance: romance ? AIRomance() : nil)
         try storeRoom(room)
         return room.id
     }
@@ -258,7 +259,7 @@ final class AIChatStore {
             person.handle = availableHandle(person.handle)
             next.profiles.append(person)
         }
-        let first = AIMessage(author: person.id, name: person.name, text: story.opening, chapter: .opening)
+        let first = AIMessage(author: person.id, name: person.name, text: story.openingText(settings.style), chapter: .opening)
         var options = settings
         options.storyID = story.id
         let room = AIRoom(title: story.title, members: [person.id], search: false, messages: [first], romance: options)
@@ -436,7 +437,7 @@ final class AIChatStore {
             } catch AIChatFailure.rejected where turn.romance != nil {
                 guard !Task.isCancelled else { return }
                 // 로컬 장면 구분선이다. 모델 답장이나 읽음으로 표시하지 않고, 자동 재요청도 하지 않는다.
-                let cut = AIMessage(name: "장면 전환", text: "잠시 뒤, 조용히 다시 이야기를 꺼낼 수 있는 순간.",
+                let cut = AIMessage(name: "장면 전환", text: turn.isGroup ? "잠시 뒤, 다시 채팅방에 모였다." : "잠시 뒤, 조용히 다시 이야기를 꺼낼 수 있는 순간.",
                                     chapter: .unavailable)
                 do { try append(cut, to: id) }
                 catch { failures[id] = error.localizedDescription }

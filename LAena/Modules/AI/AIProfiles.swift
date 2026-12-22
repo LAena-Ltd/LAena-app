@@ -257,7 +257,7 @@ struct AIRoomEditor: View {
         Binding(get: { value.romance != nil }, set: { enabled in
             if enabled {
                 previousSearch = value.search
-                value.romance = previousRomance ?? AIRomance(style: .chat)
+                value.romance = previousRomance ?? AIRomance()
                 value.search = false
             } else {
                 previousRomance = value.romance
@@ -297,7 +297,7 @@ struct AIRoomEditor: View {
                     }
                 } header: { Text("참여할 AI \(store.members(value).count)명") }
                 footer: {
-                    Text("한 명을 고르면 1:1, 여러 명은 단체 채팅이 됩니다. 초대된 AI는 이 방의 최근 대화와 사진을 참고할 수 있어요.")
+                    Text("한 명을 고르면 1:1, 여러 명은 각자 접속한 온라인 단체 채팅이 됩니다. 초대된 AI는 이 방의 최근 대화와 사진을 참고할 수 있어요.")
                 }
                 Section {
                     Toggle(isOn: romanceEnabled) {
@@ -308,11 +308,11 @@ struct AIRoomEditor: View {
                        store.playMode(old) == .romance, !old.messages.isEmpty {
                         Text("새 멤버와 새 장면에서 시작합니다. 이전 장면의 대화와 사진은 기기에 남아요.")
                     } else {
-                        Text("관계와 문체를 설정할 수 있어요. 켜면 Google 검색이 꺼지고 원할 때 다시 켤 수 있어요.")
+                        Text("관계와 배경을 설정할 수 있어요. 켜면 Google 검색이 꺼지고 원할 때 다시 켤 수 있어요.")
                     }
                 }
                 if let romance = Binding($value.romance) {
-                    AIRomanceForm(value: romance, mode: mode)
+                    AIRomanceForm(value: romance, mode: mode, isGroup: value.isGroup)
                 }
                 Section {
                     Toggle("이 방에서 장기기억 사용", isOn: Binding(

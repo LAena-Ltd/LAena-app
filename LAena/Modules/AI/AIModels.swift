@@ -86,6 +86,10 @@ struct AIRoom: Identifiable, Codable, Sendable {
     var romance: AIRomance?
     var wasGroup: Bool?
     var memoryEnabled: Bool?
+
+    // 멘션·일시 중지에 따라 발화 가능 인원이 달라져도 방의 대화 방식은 그대로다.
+    var isGroup: Bool { members.count > 1 }
+    var usesActions: Bool { !isGroup && romance?.style == .scene }
 }
 
 struct AIArchive: Codable {
@@ -94,6 +98,16 @@ struct AIArchive: Codable {
     var disabledBuiltIns: Set<String>?
     var deletedBuiltIns: Set<String>?
     var memory: AIMemoryBook?
+    var storyStyleVersion: Int? = 1
+
+    mutating func upgradeStoryStyle() {
+        guard storyStyleVersion == nil else { return }
+        // 1.7.2까지 자유 스토리의 기본값은 메신저였다. 시나리오에서 고른 문체는 유지한다.
+        for i in rooms.indices where !rooms[i].isGroup && rooms[i].romance?.storyID == nil {
+            rooms[i].romance?.style = .scene
+        }
+        storyStyleVersion = 1
+    }
 
     func enabled(_ key: String?) -> Bool {
         guard let key else { return true }
@@ -127,6 +141,9 @@ struct AITurn: Sendable {
     let search: Bool
     let continuing: Bool
     let romance: AIRomance?
+    let isGroup: Bool
+    let usesActions: Bool
+    var structuredReply: Bool { speakers.count > 1 || memory.collecting || usesActions }
     let playMode: AIPlayMode
     let afterCut: Bool
     let user: String
@@ -143,6 +160,8 @@ struct AITurn: Sendable {
         // @호명으로 발화자가 좁혀져도 장면의 설정은 참여자 전체를 기준으로 한다.
         self.playMode = playMode ?? AIPlayMode(members)
         romance = room.romance
+        isGroup = room.isGroup
+        usesActions = room.usesActions
         // 전환 이전 기록은 기기에만 남긴다. 거부된 장면의 글과 사진도 다음 요청에 싣지 않는다.
         if let cut = room.messages.lastIndex(where: { $0.chapter?.isCut == true }) {
             messages = Array(room.messages[cut...].suffix(32))
