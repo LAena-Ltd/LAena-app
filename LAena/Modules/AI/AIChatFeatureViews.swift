@@ -139,29 +139,38 @@ struct AIChatSaves: View {
 struct AIWorldBar: View {
     let room: AIRoom
     let open: () -> Void
+    let history: () -> Void
 
     var body: some View {
-        Button(action: open) {
-            HStack(spacing: 12) {
-                if room.usesActions {
-                    Label(room.state.place.isEmpty ? "현재 장면" : room.state.place, systemImage: "mappin.and.ellipse")
-                        .lineLimit(1)
-                    if !room.state.time.isEmpty {
-                        Text(room.state.time).foregroundStyle(.secondary).lineLimit(1)
+        HStack(spacing: 0) {
+            Button(action: open) {
+                HStack(spacing: 12) {
+                    if room.usesStoryTime {
+                        Label(room.state.place.isEmpty ? "현재 장면" : room.state.place, systemImage: "mappin.and.ellipse")
+                            .lineLimit(1)
+                        if !room.state.time.isEmpty {
+                            Text(room.state.time).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
+                    if room.isGroup {
+                        if room.usesActions { Divider().frame(height: 13) }
+                        Label("관계 \(room.state.bonds.count)", systemImage: "person.2")
+                            .fixedSize()
+                    }
+                    Spacer(minLength: 2)
+                    Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary)
                 }
-                if room.isGroup {
-                    if room.usesActions { Divider().frame(height: 13) }
-                    Label("관계 \(room.state.bonds.count)", systemImage: "person.2")
-                        .fixedSize()
-                }
-                Spacer(minLength: 2)
-                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                .padding(.horizontal, 16).frame(minHeight: 42).contentShape(Rectangle())
             }
-            .font(.footnote.weight(.medium))
-            .padding(.horizontal, 18).frame(minHeight: 38).contentShape(Rectangle())
-            .background(AIChatStyle.sidebar.opacity(0.8))
-        }.buttonStyle(.plain)
+            Divider().frame(height: 16)
+            Button(action: history) {
+                Label("기록", systemImage: "clock.arrow.circlepath")
+                    .foregroundStyle(AIChatStyle.accent).fixedSize()
+                    .padding(.horizontal, 16).frame(minHeight: 42).contentShape(Rectangle())
+            }.accessibilityLabel("변화 기록")
+        }
+        .font(.footnote.weight(.medium))
+        .background(AIChatStyle.sidebar.opacity(0.8)).buttonStyle(.plain)
     }
 }
 
@@ -225,12 +234,12 @@ struct AIWorldEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                if room.usesActions {
+                if room.usesStoryTime {
                     Section {
-                        field("장소", $world.place)
-                        field("시간", $world.time)
+                        if room.usesActions { field("장소", $world.place) }
+                        field("극중 시간", $world.time)
                     } header: { Text("현재 장면") }
-                    footer: { Text("AI가 대화를 따라 이 방의 상태를 갱신합니다. 새 장면으로 넘어가면 장소와 인물의 동작을 다시 기록해요.") }
+                    footer: { Text("극중 시간은 이야기의 흐름을 따라가요. 앱을 닫아 두거나 선톡이 와도 시간이 흐르지 않아요.") }
                 }
                 if people.count > 1 {
                     Section {
@@ -240,6 +249,12 @@ struct AIWorldEditor: View {
                     }
                 }
                 if let person = people.first(where: { $0.id == selected }) {
+                    Section {
+                        let score = store.memory.affinity(for: person.id, in: room, rooms: store.archive.rooms)
+                        LabeledContent("나에 대한 호감도") {
+                            Label("\(score) / 100", systemImage: "heart.fill").foregroundStyle(.pink)
+                        }
+                    } header: { Text(person.name) }
                     if room.usesActions { actorSection(person) }
                     if people.count > 1 { relationshipSection(person) }
                 }
@@ -251,7 +266,7 @@ struct AIWorldEditor: View {
                     }
                 }
             }
-            .navigationTitle(room.usesActions ? (room.isGroup ? "장면과 관계" : "현재 장면") : "캐릭터 관계")
+            .navigationTitle(room.usesStoryTime ? "장면과 관계" : "캐릭터 관계")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } }

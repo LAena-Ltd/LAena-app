@@ -24,6 +24,9 @@ struct AIConversation: View {
     @State private var showSaves = false
     @State private var saveThrough: UUID?
     @State private var showWorld = false
+    @State private var showHistory = false
+    @State private var historyTarget: UUID?
+    @State private var highlighted: UUID?
     @FocusState private var focused: Bool
 
     private var people: [AIProfile] { store.members(room) }
@@ -51,8 +54,8 @@ struct AIConversation: View {
             VStack(spacing: 0) {
                 header
                 Divider()
-                if room.usesActions || group {
-                    AIWorldBar(room: room) { showWorld = true }
+                if room.usesStoryTime || group {
+                    AIWorldBar(room: room, open: { showWorld = true }, history: { showHistory = true })
                 }
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
@@ -82,6 +85,14 @@ struct AIConversation: View {
         }
         .sheet(isPresented: $showWorld) {
             AIWorldEditor(room: room, people: people)
+        }
+        .sheet(isPresented: $showHistory, onDismiss: {
+            highlighted = historyTarget
+            historyTarget = nil
+        }) {
+            AIHistoryView(entries: room.history(profiles: store.archive.profiles, memories: store.memory.items)) {
+                historyTarget = $0
+            }
         }
         .alert("초대 직전으로 돌아갈까요?", isPresented: Binding(
             get: { returning != nil }, set: { if !$0 { returning = nil } }
@@ -166,9 +177,10 @@ struct AIConversation: View {
                 returnMenu
                 Section {
                     Button("저장 및 불러오기", systemImage: "bookmark") { showSaves = true }
-                    if room.usesActions || group {
-                        Button(room.usesActions ? "장면과 관계" : "캐릭터 관계", systemImage: "point.3.connected.trianglepath.dotted") { showWorld = true }
+                    if room.usesStoryTime || group {
+                        Button(room.usesStoryTime ? "장면과 관계" : "캐릭터 관계", systemImage: "point.3.connected.trianglepath.dotted") { showWorld = true }
                     }
+                    Button("변화 기록", systemImage: "clock.arrow.circlepath") { showHistory = true }
                     Button("선톡 설정", systemImage: "bell.badge") { editRoom(room) }
                 }
                 Section("참여자 프로필") {
@@ -328,8 +340,8 @@ struct AIConversation: View {
         return previous.membership == nil && now.membership == nil &&
             previous.chapter == nil && now.chapter == nil &&
             previous.author == now.author && previous.name == now.name &&
-            now.date.timeIntervalSince(previous.date) < 300 &&
-            Calendar.current.isDate(previous.date, inSameDayAs: now.date)
+            (room.usesStoryTime ? previous.worldAfter?.time == now.worldAfter?.time :
+             (now.date.timeIntervalSince(previous.date) < 300 && Calendar.current.isDate(previous.date, inSameDayAs: now.date)))
     }
 
     @ViewBuilder private func membershipNotice(_ message: AIMessage) -> some View {
@@ -363,7 +375,12 @@ struct AIConversation: View {
     @ViewBuilder private var messageRows: some View {
         beginning
         ForEach(Array(room.messages.enumerated()), id: \.element.id) { i, message in
-            if i == 0 || !Calendar.current.isDate(room.messages[i - 1].date, inSameDayAs: message.date) {
+            if room.usesStoryTime, let time = message.worldAfter?.time, !time.isEmpty,
+               i == 0 || time != room.messages[i - 1].worldAfter?.time {
+                Label(time, systemImage: "clock").font(.caption.weight(.semibold))
+                    .foregroundStyle(AIChatStyle.accent).multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity).padding(.top, 16)
+            } else if !room.usesStoryTime && (i == 0 || !Calendar.current.isDate(room.messages[i - 1].date, inSameDayAs: message.date)) {
                 HStack(spacing: 14) {
                     Rectangle().fill(AIChatStyle.line).frame(height: 1)
                     Text(message.date, format: .dateTime.year().month().day().weekday())
@@ -378,37 +395,42 @@ struct AIConversation: View {
                 }
                 .frame(maxWidth: 460).multilineTextAlignment(.center).padding(.vertical, 12)
             }
-            if message.membership != nil {
-                membershipNotice(message)
-            } else if message.chapter?.isCut == true {
-                AIChapterBreak(message: message)
-            } else {
-                AIMessageRow(message: message, profile: message.author.flatMap(store.profile),
-                             romance: room.romance != nil, grouped: grouped(i),
-                             openPhoto: { viewer = AIPhoto(id: $0) }, edit: editProfile)
-                    .contextMenu {
-                        Button("이 시점 저장", systemImage: "bookmark") {
-                            saveThrough = message.id
-                            showSaves = true
-                        }
-                        if message.id == room.messages.last?.id && room.allowReroll {
-                            Button("다른 답변 받기", systemImage: "arrow.triangle.2.circlepath") { store.reroll(room.id) }
-                        }
-                        if !message.text.isEmpty {
-                            Button("복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
-                            Menu("AI의 기억에 추가", systemImage: "bookmark") {
-                                ForEach(people) { p in
-                                    Button(p.name) {
-                                        var draft = p
-                                        if !draft.knowledge.isEmpty { draft.knowledge += "\n" }
-                                        draft.knowledge += message.text
-                                        editProfile(draft)
+            Group {
+                if message.membership != nil {
+                    membershipNotice(message)
+                } else if message.chapter?.isCut == true {
+                    AIChapterBreak(message: message)
+                } else {
+                    AIMessageRow(message: message, profile: message.author.flatMap(store.profile),
+                                 romance: room.romance != nil, storyTime: room.usesStoryTime, grouped: grouped(i),
+                                 openPhoto: { viewer = AIPhoto(id: $0) }, edit: editProfile)
+                        .contextMenu {
+                            Button("이 시점 저장", systemImage: "bookmark") {
+                                saveThrough = message.id
+                                showSaves = true
+                            }
+                            if message.id == room.messages.last?.id && room.allowReroll {
+                                Button("다른 답변 받기", systemImage: "arrow.triangle.2.circlepath") { store.reroll(room.id) }
+                            }
+                            if !message.text.isEmpty {
+                                Button("복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+                                Menu("AI의 기억에 추가", systemImage: "bookmark") {
+                                    ForEach(people) { p in
+                                        Button(p.name) {
+                                            var draft = p
+                                            if !draft.knowledge.isEmpty { draft.knowledge += "\n" }
+                                            draft.knowledge += message.text
+                                            editProfile(draft)
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
+                }
             }
+            .background(highlighted == message.id ? AIChatStyle.accent.opacity(0.17) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 10))
+            .id(message.id)
             if i == room.messages.count - 1 && room.allowReroll && store.typing[room.id] == nil,
                let author = message.author, store.profile(author) != nil {
                 AIRerollControls(room: room).padding(.leading, 53)
@@ -439,6 +461,15 @@ struct AIConversation: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom)
+            .onChange(of: highlighted) { _, target in
+                guard let target else { return }
+                withAnimation(.easeOut(duration: 0.25)) { scroll.scrollTo(target, anchor: .center) }
+            }
+            .task(id: highlighted) {
+                guard highlighted != nil else { return }
+                do { try await Task.sleep(for: .seconds(2.2)) } catch { return }
+                withAnimation { highlighted = nil }
+            }
             .onChange(of: room.messages.last?.id) {
                 withAnimation(.easeOut(duration: 0.22)) { scroll.scrollTo("end", anchor: .bottom) }
             }
@@ -568,6 +599,7 @@ private struct AIMessageRow: View {
     let message: AIMessage
     let profile: AIProfile?
     let romance: Bool
+    let storyTime: Bool
     let grouped: Bool
     let openPhoto: (UUID) -> Void
     let edit: (AIProfile) -> Void
@@ -596,7 +628,9 @@ private struct AIMessageRow: View {
                                 .background(AIChatStyle.brand, in: RoundedRectangle(cornerRadius: 4))
                                 .accessibilityLabel("AI")
                         }
-                        Text(message.date, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(.secondary)
+                        if !storyTime {
+                            Text(message.date, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(.secondary)
+                        }
                         if message.proactive == true {
                             Text("선톡").font(.caption.bold()).foregroundStyle(AIChatStyle.author)
                         }

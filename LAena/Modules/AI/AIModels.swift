@@ -137,17 +137,20 @@ struct AIRoom: Identifiable, Codable, Sendable {
     var returnPoints: [AIStoryReturn]? = []
     var excludedMemoryRooms: Set<UUID>?
     var inheritedMemories: Set<UUID>?
+    var inheritedAffinityIDs: Set<UUID>?
     var world: AIWorld?
     var choices: AIAnswerChoices?
     var saves: [AIChatSave]?
     var contact: AIContactInterval?
     var contactEnabledAt: Date?
     var contactAttempt: Date?
+    var historyEdits: [AIHistoryEdit]?
     static let memberTransition = "새 멤버와 함께 대화를 시작합니다."
 
     // 멘션·일시 중지에 따라 발화 가능 인원이 달라져도 방의 대화 방식은 그대로다.
     var isGroup: Bool { members.count > 1 }
     var usesActions: Bool { romance?.style == .scene }
+    var usesStoryTime: Bool { romance != nil && (!isGroup || usesActions) }
     var lastContent: AIMessage? { messages.last { $0.membership == nil } }
 
     // 입퇴장 안내는 화면에만 남긴다. 대화 기록의 길이 제한이나 화자 선택에 영향을 주지 않는다.
@@ -248,8 +251,9 @@ struct AITurn: Sendable {
     let romance: AIRomance?
     let isGroup: Bool
     let usesActions: Bool
+    let usesStoryTime: Bool
     private(set) var joinedAfter: [UUID: [String]] = [:]
-    var structuredReply: Bool { speakers.count > 1 || memory.collecting || usesActions || isGroup }
+    var structuredReply: Bool { speakers.count > 1 || memory.collecting || usesStoryTime || isGroup }
     let world: AIWorld
     var proactive = false
     var alternativeTo: String?
@@ -272,6 +276,7 @@ struct AITurn: Sendable {
         romance = room.romance
         isGroup = room.isGroup
         usesActions = room.usesActions
+        usesStoryTime = room.usesStoryTime
         // 전환 이전 기록은 기기에만 남긴다. 거부된 장면의 글과 사진도 다음 요청에 싣지 않는다.
         if let cut = room.messages.lastIndex(where: { $0.chapter?.isCut == true }) {
             messages = room.recentContent(32, from: cut)

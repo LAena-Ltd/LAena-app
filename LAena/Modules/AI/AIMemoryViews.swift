@@ -83,7 +83,7 @@ struct AIMemoryDetail: View {
 
     var body: some View {
         let items = store.memory.items.filter { $0.owner == person.id }
-        let affinity = AIMemoryContext.affinity(items.filter { active($0) })
+        let affinity = store.memory.affinity(for: person.id, rooms: store.archive.rooms)
         let results = items.reversed().filter {
             query.isEmpty || $0.text.localizedCaseInsensitiveContains(query) || $0.kind.title.localizedCaseInsensitiveContains(query)
         }
@@ -105,7 +105,7 @@ struct AIMemoryDetail: View {
                 if !store.memory.enabled {
                     Text("전체 장기기억이 꺼져 있어요. AI 설정에서 다시 켤 수 있어요.")
                 } else {
-                    Text("끄면 저장된 기억은 남고 새 기억의 저장과 사용이 멈춰요. 호감도는 50에서 시작해 관계 기록에 따라 달라지는 역할극용 수치예요.")
+                    Text("호감도는 50에서 시작하고 이전 장면의 변화도 누적해요. 저장본에서 불러온 방은 그 방에서 따로 계산해요. 기억을 끄면 새 기억의 저장과 사용이 멈춰요.")
                 }
             }
             Section {
@@ -128,7 +128,8 @@ struct AIMemoryDetail: View {
                             Text(item.text).multilineTextAlignment(.leading).foregroundStyle(.primary).lineSpacing(3)
                             HStack(spacing: 6) {
                                 if item.edited { Image(systemName: "pencil") }
-                                if item.retired { Text("이전 장면 · 보관만") }
+                                if item.unselected == true { Text("저장본에만 반영") }
+                                else if item.retired { Text(item.affinity == 0 ? "이전 장면 · 보관만" : "이전 장면 · 호감도 유지") }
                                 else if !active(item) { Text("방에서 사용 중지") }
                                 else { Text(item.witnesses.count > 1 ? "함께 들은 기억" : "개인 기억") }
                                 if let source = store.room(item.roomID) {

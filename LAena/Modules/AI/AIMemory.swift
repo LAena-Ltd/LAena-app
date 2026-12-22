@@ -65,12 +65,13 @@ struct AIMemory: Identifiable, Codable, Sendable {
     var affinity: Int
     var edited = false
     var retired = false
+    var unselected: Bool?
 }
 
 /// Gemini에 보내는 회상에는 내부 UUID나 다른 방의 원문, 첨부 파일을 싣지 않는다.
 struct AIMemoryContext: Sendable {
     struct Fact: Encodable, Sendable {
-        let date: String
+        let date: String?
         let scope: String
         let kind: String
         let text: String
@@ -107,13 +108,15 @@ struct AIMemoryBook: Codable, Sendable {
               text.count <= 200, AIMemoryNote.eligible(text) else { return }
         if items.contains(where: { $0.owner == owner && $0.roomID == room.id && !$0.retired &&
             $0.witnesses == witnesses && $0.text == text }) { return }
-        let owned = items.indices.filter { items[$0].owner == owner }
-        if owned.count >= Self.capacity {
+        // 새 일반 기억을 위해 호감도 변화를 삭제하면 대화 중 점수가 갑자기 바뀐다.
+        let affinity = note.kind == .relationship ? min(3, max(-3, note.affinity)) : 0
+        let owned = items.indices.filter { items[$0].owner == owner && items[$0].affinity == 0 }
+        if affinity == 0, owned.count >= Self.capacity {
             guard let oldest = owned.first(where: { !items[$0].edited }) else { return }
             items.remove(at: oldest)
         }
         items.append(AIMemory(owner: owner, roomID: room.id, witnesses: witnesses, date: date, kind: note.kind,
-                              text: text, affinity: note.kind == .relationship ? min(3, max(-3, note.affinity)) : 0))
+                              text: text, affinity: affinity))
     }
 
     mutating func removeOwner(_ id: UUID) {
@@ -186,6 +189,28 @@ struct AIMemoryBook: Codable, Sendable {
         return result
     }
 
+    // 장면 전환으로 대화에 보내지 않는 이전 메모도 호감도에는 반영한다.
+    // 저장본에서는 그 시점의 기록만, 원래 방에서는 현재 선택한 답변만 합산한다.
+    func affinityIDs(in room: AIRoom?, rooms: [AIRoom]) -> Set<UUID> {
+        let sources = Set(rooms.filter { room == nil || $0.memoryEnabled != false }.map(\.id))
+        let branches = Set(rooms.filter { $0.inheritedMemories != nil || $0.inheritedAffinityIDs != nil }.map(\.id))
+        let inherited = room?.inheritedAffinityIDs ?? room?.inheritedMemories
+        return Set(items.compactMap { item in
+            guard item.affinity != 0, sources.contains(item.roomID),
+                  room?.members.contains(item.owner) != false else { return nil }
+            if item.roomID != room?.id {
+                if let inherited { return inherited.contains(item.id) ? item.id : nil }
+                if branches.contains(item.roomID) || room?.excludedMemoryRooms?.contains(item.roomID) == true { return nil }
+            }
+            return item.unselected == true ? nil : item.id
+        })
+    }
+
+    func affinity(for owner: UUID, in room: AIRoom? = nil, rooms: [AIRoom]) -> Int {
+        let counted = affinityIDs(in: room, rooms: rooms)
+        return AIMemoryContext.affinity(items.filter { $0.owner == owner && counted.contains($0.id) })
+    }
+
     func visibleIDs(in room: AIRoom, rooms: [AIRoom]) -> Set<UUID> {
         let audience = Set(room.members)
         let sources = Set(rooms.filter { $0.memoryEnabled != false }.map(\.id)).subtracting(room.excludedMemoryRooms ?? [])
@@ -206,6 +231,7 @@ struct AIMemoryBook: Codable, Sendable {
         result.paused = Set(turn.members.map(\.id)).subtracting(active)
         guard !active.isEmpty else { return result }
         let visible = visibleIDs(in: room, rooms: rooms)
+        let scores = affinityIDs(in: room, rooms: rooms)
         let topics = Self.keywords(String((turn.messages.last?.text ?? "").prefix(500)))
         let pending = turn.messages.reversed().prefix { $0.mine && !$0.read }
         let candidates = turn.speakers.filter { active.contains($0.id) }
@@ -213,12 +239,13 @@ struct AIMemoryBook: Codable, Sendable {
             $0.photo == nil && AIMemoryNote.eligible($0.text) && $0.memoryOwners == active
         }
         var remaining = 24
-        for speaker in candidates where remaining > 0 {
+        for speaker in candidates {
             // 그룹은 한 요청을 공유한다. 모든 참여자가 들은 기억만 그룹에 넣는다. @호명도 마찬가지다.
             let available = items.filter {
                 $0.owner == speaker.id && visible.contains($0.id)
             }
-            guard !available.isEmpty else { continue }
+            let scored = items.filter { $0.owner == speaker.id && scores.contains($0.id) }
+            guard !available.isEmpty || !scored.isEmpty else { continue }
             var ranked: [(AIMemory, Int)] = []
             for (index, item) in available.reversed().enumerated() {
                 let overlap = topics.isEmpty ? 0 : min(6, Self.keywords(item.text).intersection(topics).count)
@@ -230,12 +257,46 @@ struct AIMemoryBook: Codable, Sendable {
             ranked.sort { $0.1 == $1.1 ? $0.0.date > $1.0.date : $0.1 > $1.1 }
             let limit = min(8, remaining, max(1, 24 / candidates.count))
             let facts = ranked.prefix(limit).map { $0.0 }.sorted { $0.date < $1.date }.map { item in
-                AIMemoryContext.Fact(date: item.date.ISO8601Format(), scope: item.witnesses.count > 1 ? "단체" : "개인",
+                AIMemoryContext.Fact(date: turn.usesStoryTime ? nil : item.date.ISO8601Format(), scope: item.witnesses.count > 1 ? "단체" : "개인",
                                      kind: item.kind.title, text: item.text)
             }
             remaining -= facts.count
-            result.recalls[speaker.id] = .init(facts: facts, affinity: AIMemoryContext.affinity(available))
+            result.recalls[speaker.id] = .init(facts: facts, affinity: AIMemoryContext.affinity(scored))
         }
         return result
+    }
+}
+
+extension AIArchive {
+    /// 1.8.0은 지난 장면과 미선택 후보를 모두 retired로 표시했다.
+    /// 대화에 채택된 관계 기록은 유지하고 저장본에만 남아 있는 후보를 구분한다.
+    mutating func recoverAffinity() {
+        for i in rooms.indices where rooms[i].inheritedMemories != nil && rooms[i].inheritedAffinityIDs == nil {
+            let inherited = rooms[i].inheritedMemories ?? []
+            rooms[i].inheritedAffinityIDs = inherited.union(rooms[i].messages.flatMap { $0.replyMemoryIDs ?? [] })
+        }
+        guard var book = memory, book.items.contains(where: { $0.retired && $0.affinity != 0 && $0.unselected == nil }) else { return }
+        var otherVersions = Set<UUID>()
+        for room in rooms {
+            let selected = Dictionary(room.messages.compactMap { message in
+                message.replyMemoryIDs.map { (message.id, $0) }
+            }, uniquingKeysWith: { first, _ in first })
+            for save in room.saves ?? [] {
+                for message in save.snapshot.messages {
+                    if let prior = message.replyMemoryIDs, let active = selected[message.id] {
+                        otherVersions.formUnion(prior.subtracting(active))
+                    }
+                }
+            }
+            if let answers = room.choices, let active = selected[answers.messageID] {
+                otherVersions.formUnion(Set(answers.versions.flatMap { $0.memories.map(\.id) }).subtracting(active))
+            }
+        }
+        for index in book.items.indices {
+            let item = book.items[index]
+            guard item.retired, item.affinity != 0, item.unselected == nil else { continue }
+            book.items[index].unselected = otherVersions.contains(item.id)
+        }
+        memory = book
     }
 }

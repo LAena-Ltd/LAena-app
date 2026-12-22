@@ -76,8 +76,10 @@ struct AIWorld: Codable, Sendable, Equatable {
                   !value.isEmpty, value.count <= 160, AIMemoryNote.eligible(value) else { return nil }
             return value == "없음" ? "" : value
         }
+        if turn.usesStoryTime, !turn.proactive, let value = cleaned(change.time), !value.isEmpty {
+            time = value
+        }
         if turn.usesActions {
-            if let value = cleaned(change.time) { time = value }
             if let value = cleaned(change.place) { place = value }
             var actor = actors[author] ?? AIActorState()
             if let value = cleaned(change.clothing) { actor.clothing = value }
@@ -96,8 +98,9 @@ struct AIWorld: Codable, Sendable, Equatable {
 
     func prompt(for turn: AITurn) -> String {
         var data: [[String: String]] = []
+        if turn.usesStoryTime, !time.isEmpty { data.append(["time": time]) }
         if turn.usesActions {
-            if !time.isEmpty || !place.isEmpty { data.append(["time": time, "place": place]) }
+            if !place.isEmpty { data.append(["place": place]) }
             for person in turn.members {
                 if let state = actors[person.id] {
                     data.append(["id": person.handle, "clothing": state.clothing, "items": state.items, "pose": state.pose])

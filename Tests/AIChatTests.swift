@@ -125,6 +125,7 @@ struct AIChatTests {
         try groupStory()
         try await restoreRomance()
         try await storyFeatures()
+        try await storyTimeHistoryAndAffinity()
         try await contactRules()
         try await freeChat()
         try builtInManagement()
@@ -512,6 +513,9 @@ struct AIChatTests {
         app.reroll(id)
         try await Task.sleep(for: .milliseconds(800))
         let rolled = app.room(id)!
+        let rolledLog = rolled.history(profiles: app.profiles, memories: app.memory.items)
+        precondition(rolledLog.count == 1 && rolledLog[0].place == "강변")
+        precondition(rolledLog[0].changes.contains { $0.delta == -5 && $0.after == "경쟁 45" })
         precondition(rolled.choices?.versions.count == 2 && rolled.messages.count == first.messages.count)
         precondition(rolled.state.place == "강변" && rolled.state.actors[a.id]?.items == "지도")
         precondition(rolled.state.bond(from: a.id, to: b.id).affinity == 45)
@@ -519,6 +523,9 @@ struct AIChatTests {
         precondition(active.count == 2 && active.allSatisfy { $0.text.contains("강") })
         let loaded = try app.loadPoint(point, from: id)
         let branch = app.room(loaded)!
+        let originalLog = branch.history(profiles: app.profiles, memories: app.memory.items)
+        precondition(originalLog.count == 1 && originalLog[0].time == "저녁" && originalLog[0].place == "기차역")
+        precondition(originalLog[0].changes.contains { $0.delta == 5 && $0.after == "신뢰 55" })
         precondition(branch.state == first.state && branch.lastContent?.text == first.lastContent?.text)
         precondition(branch.contact == .off && branch.saves == nil && branch.choices == nil)
         let branchTurn = app.makeTurn(branch)
@@ -550,6 +557,109 @@ struct AIChatTests {
         reloaded.nextScene(id, description: "다음 날")
         precondition(reloaded.room(id)!.state.place.isEmpty && reloaded.room(id)!.state.bonds.count == 1)
         print("PASS 장면 자동 갱신 / 방향별 관계 / 길이·적극성 / 리롤·후보 전환 / 저장 분기와 기억 격리")
+    }
+
+    @MainActor
+    private static func storyTimeHistoryAndAffinity() async throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let app = AIChatStore(directory: path, readKey: { "fake" }) { turn, _ in
+            let alternate = turn.alternativeTo != nil
+            let note = AIMemoryNote(kind: .relationship, text: alternate ? "점점 조심스러워진다" : "진심을 털어놓아 믿음이 생겼다", affinity: alternate ? -1 : 3)
+            return AIResponse(replies: [AIReply(profile: turn.speakers[0], text: alternate ? "생각할 시간을 줘." : "마음이 놓여.", note: note,
+                                                change: AIWorldChange(time: "새벽 두 시", place: "부둣가"))])
+        }
+        let a = app.profiles[0], b = app.profiles[1]
+        let id = try app.freeChat(with: a.id, romance: true)
+        func request(_ turn: AITurn) throws -> String {
+            String(decoding: try AIGemini.makeRequest(turn, key: "fake").httpBody!, as: UTF8.self)
+        }
+        func score(_ app: AIChatStore, _ id: UUID) -> Int {
+            app.memory.affinity(for: a.id, in: app.room(id)!, rooms: app.archive.rooms)
+        }
+        var scene = AIWorld(time: "전날 밤", place: "항구")
+        try app.editWorld(scene, roomID: id)
+        precondition(app.send("사실은 그때 정말 걱정했어", photo: nil, to: id))
+        try await Task.sleep(for: .milliseconds(1210))
+        let after = app.room(id)!
+        let turn = app.makeTurn(after, forced: a.id)
+        let story = try request(turn)
+        precondition(story.contains("새벽 두 시") && story.contains("극중 시간") && !story.contains("현재 시각은"))
+        precondition(!story.contains(app.memory.items.first!.date.ISO8601Format()))
+        precondition(turn.memory.recalls[a.id]?.facts.first?.date == nil)
+        let online = try request(app.makeTurn(AIRoom(members: [a.id,b.id], romance: AIRomance(style: .chat))))
+        precondition(online.contains("현재 시각은") && !online.contains("독립된 극중 시간"))
+        var proactive = turn
+        proactive.proactive = true
+        let initiative = try request(proactive)
+        precondition(!initiative.contains("시간이 흘렀어") && initiative.contains("같은 순간"))
+        scene = after.state
+        scene.apply(AIWorldChange(time: "저녁"), by: a.id, turn: proactive)
+        precondition(scene.time == "새벽 두 시" && score(app, id) == 53)
+        let save = try app.savePoint(in: id, name: "부두")
+        app.reroll(id)
+        try await Task.sleep(for: .milliseconds(760))
+        precondition(score(app, id) == 49)
+        let branch = try app.loadPoint(save, from: id)
+        precondition(score(app, branch) == 53)
+        precondition(app.memory.affinity(for: a.id, rooms: app.archive.rooms) == 49)
+        app.nextScene(branch, description: "사흘 뒤")
+        precondition(score(app, branch) == 53)
+        try app.selectAnswer(0, in: id)
+        let savedMessage = app.room(id)!.messages.last!.id
+        scene.place = "역 앞"
+        try app.editWorld(scene, roomID: id)
+        scene.time = "해 뜰 무렵"
+        try app.editWorld(scene, roomID: id)
+        try app.editWorld(scene, roomID: id)
+        var changed = app.room(id)!
+        changed.romance?.relationship = "믿고 의지하는 사이"
+        try app.storeRoom(changed)
+        let log = app.room(id)!.history(profiles: app.profiles, memories: app.memory.items)
+        precondition(log.count == 5 && log.first?.messageID == savedMessage)
+        precondition(log.compactMap { $0.filtered(by: .relationship, query: "") }.count == 2)
+        precondition(log.contains { $0.filtered(by: .scene, query: "역 앞") != nil })
+        let earlier = try app.savePoint(in: id, name: "첫 대사", through: after.messages[0].id)
+        let pre = try app.loadPoint(earlier, from: id)
+        precondition(score(app, pre) == 50 && app.room(pre)?.state.time == "전날 밤")
+        precondition(app.room(pre)?.historyEdits?.count == 1 && app.room(pre)?.romance?.relationship == "")
+        app.nextScene(id, description: "며칠 뒤")
+        let restart = AIChatStore(directory: path, readKey: { nil })
+        let current = restart.room(id)!
+        precondition(score(restart,id) == 53 && score(restart, branch) == 53)
+        let next = restart.makeTurn(current)
+        precondition(next.memory.recalls[a.id]?.affinity == 53 && next.memory.recalls[a.id]?.facts.isEmpty == true)
+        let body = try request(next)
+        precondition(!body.contains("진심을 털어") && !body.contains("부둣가"))
+        precondition(current.history(profiles: restart.profiles, memories: restart.memory.items).count == 6)
+        var invited = current
+        invited.members.append(b.id)
+        try restart.storeRoom(invited)
+        let invitation = restart.room(id)!.returnPoints!.last!
+        precondition(score(restart,id) == 53)
+        try restart.editWorld(AIWorld(time: "다음 날"), roomID: id)
+        try restart.restoreStory(id, before: invitation.id)
+        precondition(score(restart,id) == 53 && restart.room(id)?.historyEdits?.count == current.historyEdits?.count)
+        let other = restart.rooms.first { $0.title.hasSuffix("· 초대 후") }!
+        precondition(score(restart, other.id) == 53)
+        var bond = other.state
+        bond.set(AIBond(source: a.id, target: b.id, kind: .trust, affinity: 74))
+        try restart.editWorld(bond, roomID: other.id)
+        var rejoin = restart.room(other.id)!
+        rejoin.members.removeLast()
+        try restart.storeRoom(rejoin)
+        rejoin.members.append(b.id)
+        try restart.storeRoom(rejoin)
+        precondition(restart.room(other.id)!.state.bond(from: a.id, to: b.id).affinity == 74)
+        var book = restart.memory
+        for index in 0...AIMemoryBook.capacity {
+            book.add(.init(kind: .event, text: "사건 \(index)"), owner: a.id, room: current, witnesses: [a.id], date: Date())
+        }
+        precondition(book.affinity(for: a.id, rooms: restart.archive.rooms) == 53)
+        precondition(book.items.filter { $0.affinity == 0 }.count == AIMemoryBook.capacity)
+        try restart.deleteMemory(for: a.id)
+        precondition(score(restart,id) == 50 && score(restart,branch) == 50)
+        print("PASS 극중 시간·선톡 분리 / 장면·관계 이력 / 리롤·분기·장면 전환·초대·재실행·160개 한도 호감도 보존")
     }
 
     @MainActor

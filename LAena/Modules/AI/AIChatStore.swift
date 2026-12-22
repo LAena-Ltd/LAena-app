@@ -36,6 +36,7 @@ final class AIChatStore {
                 for i in archive.rooms.indices where archive.rooms[i].returnPoints == nil {
                     archive.rooms[i].recoverInvitations(profiles: profiles)
                 }
+                archive.recoverAffinity()
                 if archive.memory == nil {
                     archive.memory = AIMemoryBook.importing(archive)
                     try save(archive)
@@ -297,13 +298,25 @@ final class AIChatStore {
         guard before != after else { return }
         room.choices = nil
         room.world?.keep(ids)
+        // 같은 계정이 다시 참여하면 퇴장 직전의 캐릭터 간 관계를 잇는다.
+        for arriving in after.subtracting(before) {
+            guard let departure = room.messages.lastIndex(where: { $0.membership == .left && $0.memberID == arriving }),
+                  let atDeparture = room.worldAt(departure) else { continue }
+            for bond in atDeparture.bonds where (bond.source == arriving || bond.target == arriving)
+                && after.contains(bond.source) && after.contains(bond.target) {
+                if room.world == nil { room.world = AIWorld() }
+                room.world?.set(bond)
+            }
+        }
         // 삭제 직전의 이름도 남기고, 같은 이름의 계정은 핸들로 구분한다.
         let participants = archive.profiles.filter { before.contains($0.id) || after.contains($0.id) }
         func notice(_ id: UUID, _ kind: AIMessage.Membership) -> AIMessage? {
             guard let person = participants.first(where: { $0.id == id }) else { return nil }
             let duplicate = participants.contains { $0.id != id && $0.name == person.name }
             let name = duplicate ? "\(person.name) (\(person.mention))" : person.name
-            return .notice(kind, name: name, memberID: id)
+            var entry = AIMessage.notice(kind, name: name, memberID: id)
+            entry.worldAfter = room.world
+            return entry
         }
         for id in previous where !after.contains(id) {
             if let message = notice(id, .left) { room.messages.append(message) }
@@ -332,7 +345,7 @@ final class AIChatStore {
                 next.rooms[i].world = nil
                 if old.inheritedMemories != nil { next.rooms[i].inheritedMemories = [] }
                 next.rooms[i].messages.append(
-                    AIMessage(name: "장면 전환", text: AIRoom.memberTransition, chapter: .transition)
+                    AIMessage(name: "장면 전환", text: AIRoom.memberTransition, chapter: .transition, worldAfter: AIWorld())
                 )
             }
             // 설정을 여는 동안 도착한 메시지도 보존한다.
@@ -354,7 +367,14 @@ final class AIChatStore {
             }
             if old.romance != value.romance || old.memoryEnabled != value.memoryEnabled {
                 next.rooms[i].choices = nil
-                if old.usesActions != value.usesActions { next.rooms[i].world?.resetScene() }
+                let previousWorld = next.rooms[i].state
+                if old.usesActions != value.usesActions || old.usesStoryTime != value.usesStoryTime {
+                    next.rooms[i].world?.resetScene()
+                    if old.usesStoryTime && value.usesStoryTime { next.rooms[i].world?.time = previousWorld.time }
+                }
+                let currentWorld = next.rooms[i].state
+                next.rooms[i].noteEdit(world: previousWorld == currentWorld ? nil : currentWorld,
+                                       from: old.romance?.relationship ?? "", to: value.romance?.relationship ?? "")
             }
         } else {
             if let interval = value.contact, interval != .off { value.contactEnabledAt = Date() }
@@ -404,12 +424,14 @@ final class AIChatStore {
         saved.choices = nil
         saved.saves = nil
         restored.messages = Array(saved.messages.prefix(point.count))
+        restored.trimHistory(to: point.count)
         for j in restored.messages.indices where point.unread.contains(restored.messages[j].id) {
             restored.messages[j].read = false
         }
         restored.returnPoints = points.filter { $0.count < point.count }
         restored.updated = Date()
 
+        saved.inheritedAffinityIDs = memory.affinityIDs(in: saved, rooms: archive.rooms)
         saved.id = UUID()
         saved.title = title(saved) + " · 초대 후"
         saved.wasGroup = true
@@ -470,7 +492,7 @@ final class AIChatStore {
             let before = updated.state
             var world = before
             world.apply(reply.change, by: author, turn: turn)
-            if turn.usesActions || turn.isGroup {
+            if turn.usesStoryTime || turn.isGroup {
                 updated.world = world
                 message.worldAfter = world
             }
@@ -602,13 +624,14 @@ extension AIChatStore {
         guard let room = room(roomID), let i = archive.rooms.firstIndex(where: { $0.id == roomID }) else { return }
         var state = value
         state.keep(room.members)
-        if !room.usesActions { state.resetScene() }
+        if !room.usesActions {
+            state.resetScene()
+            if room.usesStoryTime { state.time = value.time }
+        }
         guard state != room.state else { return }
         var next = archive
         next.rooms[i].world = state
-        if let last = room.messages.indices.last {
-            next.rooms[i].messages[last].worldAfter = state
-        }
+        next.rooms[i].noteEdit(world: state)
         next.rooms[i].choices = nil
         try save(next)
         stop(roomID)
@@ -622,6 +645,7 @@ extension AIChatStore {
         }
         guard jobs[id] == nil else { throw ValidationError("답변이 끝난 뒤 저장해 주세요.") }
         var visible = memory.visibleIDs(in: snapshot, rooms: archive.rooms)
+        var scores = memory.affinityIDs(in: snapshot, rooms: archive.rooms)
         let end = messageID.flatMap { id in snapshot.messages.firstIndex { $0.id == id } }
         guard messageID == nil || end != nil else { throw ValidationError("저장할 메시지를 찾을 수 없어요.") }
         if let end, end < snapshot.messages.count - 1 {
@@ -631,12 +655,17 @@ extension AIChatStore {
             }
             let date = snapshot.messages[end].date
             snapshot.messages = Array(snapshot.messages.prefix(end + 1))
-            snapshot.world = snapshot.messages[end].worldAfter
+            snapshot.trimHistory(to: end + 1)
+            snapshot.world = snapshot.worldAt(end + 1)
             let included = Set(snapshot.messages.flatMap { $0.replyMemoryIDs ?? [] })
-            visible.subtract(memory.items.filter { $0.date > date && !included.contains($0.id) }.map(\.id))
+            let future = Set(later.flatMap { $0.replyMemoryIDs ?? [] })
+                .union(memory.items.filter { $0.date > date && !included.contains($0.id) }.map(\.id))
+            visible.subtract(future)
+            scores.subtract(future)
             if snapshot.messages[end].mine { snapshot.messages[end].read = false }
         }
         snapshot.saves = nil
+        snapshot.inheritedAffinityIDs = scores
         snapshot.choices = nil
         snapshot.returnPoints = []
         snapshot.contact = .off
@@ -667,6 +696,9 @@ extension AIChatStore {
         copy.wasGroup = true // 친구 목록에서 원래 1:1을 열 때 분기한 방을 대신 선택하지 않는다.
         copy.updated = Date()
         copy.inheritedMemories = entry.memoryIDs
+        if copy.inheritedAffinityIDs == nil {
+            copy.inheritedAffinityIDs = entry.memoryIDs.union(copy.messages.flatMap { $0.replyMemoryIDs ?? [] })
+        }
         var next = archive
         next.rooms.insert(copy, at: 0)
         try save(next)
@@ -694,11 +726,12 @@ extension AIChatStore {
             // 저장본을 불러오면 선택한 답변의 기억만 원래 방에서 물려받는다.
             let ids = last.replyMemoryIDs ?? []
             let local = book.items.filter { ids.contains($0.id) && $0.roomID == room.id && !$0.edited && !$0.retired }
-            let inherited = room.inheritedMemories?.intersection(ids)
+            let inherited = room.inheritedMemories?.union(room.inheritedAffinityIDs ?? []).intersection(ids)
             let original = AIAnswerVersion(text: last.text, references: last.references, world: room.state,
                                            memories: local, inherited: inherited)
             let pending = base.messages.reversed().prefix { $0.mine }.map(\.id)
-            let before = base.lastContent?.worldAfter ?? (last.replyMemoryIDs == nil ? room.state : AIWorld())
+            let edited = room.historyEdits?.last { $0.count == room.messages.count && $0.world != nil }?.world
+            let before = edited ?? base.worldAt(base.messages.count) ?? (last.replyMemoryIDs == nil ? room.state : AIWorld())
             choices = AIAnswerChoices(messageID: last.id, before: before, unread: Set(pending), versions: [original])
         }
         guard choices.messageID == last.id, choices.versions.indices.contains(choices.selected) else { return nil }
@@ -711,6 +744,7 @@ extension AIChatStore {
         }
         let current = choices.versions[choices.selected]
         base.inheritedMemories?.subtract(current.inherited ?? [])
+        base.inheritedAffinityIDs?.subtract(current.inherited ?? [])
         let prior = Set(current.memories.map(\.id))
         book.items.removeAll { prior.contains($0.id) }
         return (base, book, choices)
@@ -769,16 +803,23 @@ extension AIChatStore {
             for var item in memory.items where removed.contains(item.id) {
                 guard archive.rooms.contains(where: { source in
                     source.inheritedMemories?.contains(item.id) == true ||
+                    source.inheritedAffinityIDs?.contains(item.id) == true ||
                     source.returnPoints?.contains { $0.inheritedMemories?.contains(item.id) == true } == true ||
-                    source.saves?.contains { $0.memoryIDs.contains(item.id) } == true
+                    source.saves?.contains { $0.memoryIDs.contains(item.id) || $0.snapshot.inheritedAffinityIDs?.contains(item.id) == true } == true
                 }) else { continue }
                 item.retired = true
+                item.unselected = true
                 book.items.append(item)
             }
         }
         next.memory = book
         next.rooms[i].inheritedMemories?.subtract(old.inherited ?? [])
         next.rooms[i].inheritedMemories?.formUnion(option.inherited ?? [])
+        next.rooms[i].inheritedAffinityIDs?.subtract(old.inherited ?? [])
+        next.rooms[i].inheritedAffinityIDs?.formUnion(option.inherited ?? [])
+        for index in room.historyEdits?.indices ?? 0..<0 where room.historyEdits?[index].count == room.messages.count {
+            next.rooms[i].historyEdits?[index].beforeReply = true
+        }
         next.rooms[i].messages[j].replyMemoryIDs = Set(option.memories.map(\.id)).union(option.inherited ?? [])
         next.rooms[i].messages[j].text = option.text
         next.rooms[i].messages[j].references = option.references
