@@ -24,6 +24,12 @@ struct AIConversation: View {
     @State private var showSaves = false
     @State private var saveThrough: UUID?
     @State private var showWorld = false
+    @State private var showTime = false
+    @State private var showNotes = true
+    @State private var noteSheet = false
+    @State private var rewind: AIWorld?
+    @State private var branchAt: AIMessage?
+    @State private var suggestedText: String?
     @State private var showHistory = false
     @State private var historyTarget: UUID?
     @State private var highlighted: UUID?
@@ -51,25 +57,32 @@ struct AIConversation: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let fitsNotes = collapsed && !compact && geometry.size.width >= 810
+            let notebook = room.usesStoryTime && fitsNotes && showNotes
             VStack(spacing: 0) {
-                header
+                header(fitsNotes: fitsNotes)
                 Divider()
-                if room.usesStoryTime || group {
+                if room.usesStoryTime && !notebook {
+                    compactScene
+                } else if !room.usesStoryTime && group {
                     AIWorldBar(room: room, open: { showWorld = true }, history: { showHistory = true })
                 }
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
                         if room.lastContent == nil { introduction } else { history }
-                        composer
+                        composer(showSceneTools: room.usesStoryTime && !notebook)
                     }.frame(maxWidth: .infinity)
-                    if geometry.size.width >= 820 && showMembers {
+                    if notebook {
+                        Divider()
+                        notes(inSheet: false).frame(width: min(320, max(265, geometry.size.width * 0.255)))
+                    } else if !room.usesStoryTime && geometry.size.width >= 820 && showMembers {
                         Divider()
                         membersPanel(inSheet: false).frame(width: 248)
                     }
                 }
             }
             .background(AIChatStyle.canvas.ignoresSafeArea())
-            .sheet(isPresented: Binding(get: { geometry.size.width < 820 && showMembers },
+            .sheet(isPresented: Binding(get: { (geometry.size.width < 820 || room.usesStoryTime) && showMembers },
                                         set: { if !$0 { showMembers = false } }), onDismiss: {
                 let action = afterMemberSheet
                 afterMemberSheet = nil
@@ -86,6 +99,47 @@ struct AIConversation: View {
         .sheet(isPresented: $showWorld) {
             AIWorldEditor(room: room, people: people)
         }
+        .sheet(isPresented: $showTime) {
+            AIWorldEditor(room: room, people: people, clockOnly: true)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $noteSheet, onDismiss: {
+            let action = afterMemberSheet
+            afterMemberSheet = nil
+            action?()
+        }) {
+            notes(inSheet: true).presentationDetents([.medium, .large])
+        }
+        .alert("이 시각으로 되돌릴까요?", isPresented: Binding(get: { rewind != nil }, set: { if !$0 { rewind = nil } }),
+               presenting: rewind) { previous in
+            Button("취소", role: .cancel) {}
+            Button("시간만 복원") {
+                var changed = room.state
+                changed.copyClock(from: previous)
+                do { try store.editWorld(changed, roomID: room.id) }
+                catch { store.alert = error.localizedDescription }
+            }
+        } message: { previous in
+            Text("\(room.state.storyStamp) → \(previous.storyStamp)\n대화와 현재 장소, 관계는 그대로 유지해요.")
+        }
+        .alert("마지막 대화 전부터 이어갈까요?", isPresented: Binding(get: { branchAt != nil }, set: { if !$0 { branchAt = nil } }),
+               presenting: branchAt) { end in
+            Button("취소", role: .cancel) {}
+            Button("새 방에서 이어가기") {
+                do {
+                    let point = try store.savePoint(in: room.id, name: "이전 대화", through: end.id)
+                    open(try store.loadPoint(point, from: room.id))
+                } catch { store.alert = error.localizedDescription }
+            }
+        } message: { end in
+            Text("‘\(String(end.preview.prefix(70)))’까지 복사해요. 원래 방은 그대로 남아요.")
+        }
+        .alert("작성 중인 내용이 있어요", isPresented: Binding(get: { suggestedText != nil }, set: { if !$0 { suggestedText = nil } }),
+               presenting: suggestedText) { line in
+            Button("뒤에 붙이기") { insertReply(text + " " + line) }
+            Button("추천으로 바꾸기") { insertReply(line) }
+            Button("취소", role: .cancel) {}
+        } message: { line in Text(verbatim: line) }
         .sheet(isPresented: $showHistory, onDismiss: {
             highlighted = historyTarget
             historyTarget = nil
@@ -139,7 +193,7 @@ struct AIConversation: View {
         }
     }
 
-    private var header: some View {
+    private func header(fitsNotes: Bool) -> some View {
         HStack(spacing: 2) {
             AIIconButton(compact || collapsed ? "채팅 목록 보기" : "채팅 목록 접기",
                          compact ? "chevron.left" : "sidebar.left", action: back)
@@ -161,17 +215,28 @@ struct AIConversation: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
             Spacer(minLength: 2)
-            if !compact {
+            if !compact && !room.usesStoryTime {
                 AIIconButton("저장 및 불러오기", (room.saves ?? []).isEmpty ? "bookmark" : "bookmark.fill") { showSaves = true }
             }
             if let romance = room.romance {
                 AIRomanceMenu(room: room, options: romance) { editRoom(room) }.frame(minWidth: 44, minHeight: 42)
             }
-            if !compact && room.messages.contains(where: { $0.photo != nil }) {
+            if !compact && !room.usesStoryTime && room.messages.contains(where: { $0.photo != nil }) {
                 AIIconButton("채팅방 사진", "photo.on.rectangle") { gallery = true }
             }
-            AIIconButton("참여자 목록", "person.2.fill", active: showMembers) {
-                withAnimation(.easeInOut(duration: 0.2)) { showMembers.toggle() }
+            if room.usesStoryTime {
+                if !fitsNotes || !showNotes {
+                    Button {
+                        if fitsNotes { withAnimation(.snappy) { showNotes = true } } else { noteSheet = true }
+                    } label: {
+                        Label("노트", systemImage: "book").font(.subheadline.weight(.medium))
+                            .frame(minWidth: 44, minHeight: 44)
+                    }.accessibilityLabel("스토리 노트 열기")
+                }
+            } else {
+                AIIconButton("참여자 목록", "person.2.fill", active: showMembers) {
+                    withAnimation(.easeInOut(duration: 0.2)) { showMembers.toggle() }
+                }
             }
             Menu {
                 returnMenu
@@ -184,6 +249,9 @@ struct AIConversation: View {
                     Button("선톡 설정", systemImage: "bell.badge") { editRoom(room) }
                 }
                 Section("참여자 프로필") {
+                    if room.usesStoryTime {
+                        Button("참여자 목록", systemImage: "person.2") { showMembers = true }
+                    }
                     ForEach(people) { p in
                         Button("\(p.name)  \(p.mention)", systemImage: "person.crop.circle") { editProfile(p) }
                     }
@@ -373,7 +441,7 @@ struct AIConversation: View {
     }
 
     @ViewBuilder private var messageRows: some View {
-        beginning
+        if !room.usesStoryTime { beginning }
         ForEach(Array(room.messages.enumerated()), id: \.element.id) { i, message in
             if room.usesStoryTime, let moment = message.worldAfter, moment.day > 1 || !moment.time.isEmpty,
                i == 0 || moment.storyStamp != room.messages[i - 1].worldAfter?.storyStamp {
@@ -400,6 +468,14 @@ struct AIConversation: View {
                     membershipNotice(message)
                 } else if message.chapter?.isCut == true {
                     AIChapterBreak(message: message)
+                } else if message.outOfScene == true {
+                    DisclosureGroup {
+                        Text(verbatim: message.text).font(.body).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+                    } label: {
+                        Label("이전 장면의 답변 · 대화에서 제외됨", systemImage: "clock.arrow.circlepath")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }.padding(.top, 18)
                 } else {
                     AIMessageRow(message: message, profile: message.author.flatMap(store.profile),
                                  romance: room.romance != nil, storyTime: room.usesStoryTime, grouped: grouped(i),
@@ -433,13 +509,7 @@ struct AIConversation: View {
             .id(message.id)
             if i == room.messages.count - 1 && room.allowReroll && store.typing[room.id] == nil,
                let author = message.author, store.profile(author) != nil {
-                if message.outOfScene == true {
-                    Label("이전 장소가 섞여 대화 맥락에서 제외했어요. ‘다른 답변’으로 현재 장면에서 다시 받을 수 있어요.",
-                          systemImage: "clock.arrow.circlepath")
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 53)
-                }
-                AIRerollControls(room: room).padding(.leading, 53)
+                AIRerollControls(room: room).padding(.leading, room.usesStoryTime ? 0 : 53)
             }
             if message.chapter == .opening, !group, room.messages.count == 1, let story {
                 VStack(spacing: 8) {
@@ -463,10 +533,13 @@ struct AIConversation: View {
                         LazyVStack(spacing: 0) { messageRows }
                     }
                 }
-                .padding(.horizontal, compact ? 12 : 22).padding(.top, 24).frame(maxWidth: .infinity)
+                .padding(.horizontal, compact ? 16 : (room.usesStoryTime ? 32 : 22))
+                .padding(.top, 24).frame(maxWidth: room.usesStoryTime ? 790 : .infinity)
+                .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(room.usesStoryTime ? .top : .bottom, for: .alignment)
             .onChange(of: highlighted) { _, target in
                 guard let target else { return }
                 withAnimation(.easeOut(duration: 0.25)) { scroll.scrollTo(target, anchor: .center) }
@@ -488,11 +561,108 @@ struct AIConversation: View {
         }
     }
 
-    private var canPass: Bool { room.lastContent != nil && store.canResume(room) && !focused && !ready }
-    private var canAskIdeas: Bool { store.canSuggest(room) && store.ideas(for: room) == nil && !ready }
+    private var canPass: Bool {
+        room.lastContent != nil && store.canResume(room) && room.lastContent?.mine == false &&
+            store.typing[room.id] == nil && store.failures[room.id] == nil && !focused && !ready
+    }
 
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 9) {
+    @ViewBuilder private func inputActions(_ scene: Bool) -> some View {
+        if store.canSuggest(room) || room.usesStoryTime {
+            let opened = store.ideas(for: room) != nil
+            Button {
+                if opened { store.hideIdeas(room.id) }
+                else if caption.hasDirectAPIKey { store.suggestReplies(room.id) }
+                else { settings() }
+            } label: {
+                Label(opened ? "추천 닫기" : "내 답장 추천", systemImage: opened ? "xmark" : "text.bubble")
+                    .frame(minHeight: 44)
+            }.disabled(!opened && !store.canSuggest(room))
+        }
+        if scene {
+            Button { showTime = true } label: {
+                Label("시간 변경", systemImage: "clock").frame(minHeight: 44)
+            }
+            undoMenu
+        }
+        if canPass {
+            Button(room.lastContent?.chapter?.isCut == true ? "새 장면 시작" : (room.usesActions ? "다른 인물로 이어가기" : "다른 멤버에게 넘기기"),
+                   systemImage: "arrow.turn.up.right") {
+                if caption.hasDirectAPIKey { store.resume(room.id) } else { settings() }
+            }.frame(minHeight: 44)
+        }
+    }
+
+    private var compactScene: some View {
+        Button { showTime = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "clock")
+                Text(room.state.storyStamp).layoutPriority(1)
+                if !room.state.place.isEmpty { Text(room.state.place).foregroundStyle(.secondary) }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption2)
+            }
+            .font(.footnote.weight(.medium)).lineLimit(1).padding(.horizontal, 16)
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).background(AIChatStyle.sidebar)
+    }
+
+    private var branchEnd: AIMessage? {
+        guard let start = room.messages.lastIndex(where: \.mine), start > 0,
+              !room.messages[start...].contains(where: { $0.membership != nil || $0.chapter?.isCut == true }) else { return nil }
+        let end = room.messages[start - 1]
+        return end.membership == nil ? end : nil
+    }
+
+    private var undoMenu: some View {
+        Menu {
+            if let previous = room.previousStoryMoment {
+                Button("시간만 복원 · \(previous.storyStamp)", systemImage: "clock.arrow.circlepath") { rewind = previous }
+            }
+            if let selected = room.choices?.selected, selected > 0 {
+                Button("이전 AI 답변", systemImage: "arrow.uturn.backward") {
+                    do { try store.selectAnswer(selected - 1, in: room.id) }
+                    catch { store.alert = error.localizedDescription }
+                }
+            }
+            if let end = branchEnd {
+                Button("마지막 대화 전부터 새 방에서 이어가기", systemImage: "arrow.triangle.branch") { branchAt = end }
+            }
+            returnMenu
+            Button("저장본 불러오기", systemImage: "bookmark") { showSaves = true }
+        } label: {
+            Label("되돌리기", systemImage: "arrow.uturn.backward").frame(minHeight: 44)
+        }.disabled(store.typing[room.id] != nil)
+    }
+
+    private func notes(inSheet: Bool) -> some View {
+        AIStoryNotes(room: room, people: people, close: {
+            if inSheet { noteSheet = false } else { withAnimation(.snappy) { showNotes = false } }
+        }, choose: { page in
+            let action = {
+                switch page {
+                case .time: showTime = true
+                case .history: showHistory = true
+                case .details: showWorld = true
+                case .saves: showSaves = true
+                case .members: showMembers = true
+                }
+            }
+            if inSheet {
+                afterMemberSheet = action
+                noteSheet = false
+            } else { action() }
+        }) {
+            if !inSheet { undoMenu }
+        }
+    }
+    private func insertReply(_ line: String) {
+        store.hideIdeas(room.id)
+        text = line
+        focused = true
+    }
+
+    private func composer(showSceneTools: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
             if let failure = store.failures[room.id] {
                 HStack {
                     Text(failure).foregroundStyle(.secondary)
@@ -510,24 +680,17 @@ struct AIConversation: View {
                 }
             } else if let last = room.lastContent, last.mine && !last.read {
                 Button("다시 답장 받기", systemImage: "arrow.clockwise") { store.resume(room.id) }.font(.footnote)
-            } else if canPass || canAskIdeas {
-                HStack(spacing: 18) {
-                    if canPass {
-                        Button(room.lastContent?.chapter?.isCut == true ? "새 장면 시작" : (room.usesActions ? "다른 인물로 이어가기" : "다른 멤버에게 넘기기"),
-                               systemImage: "arrow.turn.up.right") {
-                            if caption.hasDirectAPIKey { store.resume(room.id) } else { settings() }
-                        }
-                    }
-                    if canAskIdeas {
-                        Button("내 대답 추천", systemImage: "text.bubble") {
-                            if caption.hasDirectAPIKey { store.suggestReplies(room.id) } else { settings() }
-                        }
-                    }
-                }.font(.footnote.weight(.medium))
             }
-            // 직접 쓰던 글을 덮어쓰지 않도록, 추천에 없는 글을 적는 동안에는 접어 둔다.
-            if let ideas = store.ideas(for: room), text.isEmpty || ideas.lines.contains(text) {
-                AIReplyIdeasPanel(room: room, ideas: ideas, text: $text) { focused = true }
+            if let ideas = store.ideas(for: room) {
+                AIReplyIdeasPanel(room: room, ideas: ideas) { line in
+                    if text.isEmpty { insertReply(line) } else { suggestedText = line }
+                }
+            }
+            if showSceneTools || canPass || store.canSuggest(room) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 18) { inputActions(showSceneTools) }.fixedSize()
+                    ScrollView(.horizontal) { HStack(spacing: 16) { inputActions(showSceneTools) } }.scrollIndicators(.hidden)
+                }.font(.subheadline.weight(.medium)).buttonStyle(.borderless)
             }
             if let photo, let image = UIImage(data: photo) {
                 Image(uiImage: image).resizable().scaledToFill()
@@ -589,7 +752,8 @@ struct AIConversation: View {
                 Text("메시지는 6,000자까지 보낼 수 있어요.").foregroundStyle(.red).font(.footnote)
             }
         }
-        .padding(.horizontal, compact ? 10 : 16).padding(.bottom, 14).padding(.top, 6)
+        .padding(.horizontal, compact ? 10 : 16).padding(.bottom, 14).padding(.top, 4)
+        .frame(maxWidth: room.usesStoryTime ? 800 : .infinity)
     }
 
     private func send() {
@@ -628,7 +792,9 @@ private struct AIMessageRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 13) {
-            if grouped {
+            if storyTime {
+                EmptyView()
+            } else if grouped {
                 Color.clear.frame(width: 40, height: 1)
             } else if message.mine {
                 AIMyAvatar(size: 40)
@@ -642,9 +808,15 @@ private struct AIMessageRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 if !grouped {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        Text(profile?.name ?? message.name).font(.body.bold()).lineLimit(1)
-                            .foregroundStyle(message.mine ? AIChatStyle.author : AIChatStyle.accent)
-                        if !message.mine {
+                        if storyTime, let profile {
+                            Button(profile.name) { edit(profile) }
+                                .font(.subheadline.weight(.semibold)).buttonStyle(.plain)
+                                .foregroundStyle(AIChatStyle.accent)
+                        } else {
+                            Text(profile?.name ?? message.name).font(storyTime ? .subheadline.weight(.semibold) : .body.bold()).lineLimit(1)
+                                .foregroundStyle(message.mine ? AIChatStyle.author : AIChatStyle.accent)
+                        }
+                        if !message.mine && !storyTime {
                             Text("AI").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
                                 .padding(.horizontal, 4).padding(.vertical, 2)
                                 .background(AIChatStyle.brand, in: RoundedRectangle(cornerRadius: 4))
@@ -660,7 +832,7 @@ private struct AIMessageRow: View {
                     }
                 }
                 if !message.text.isEmpty {
-                    messageBody.textSelection(.enabled).lineSpacing(3)
+                    messageBody.font(.body).textSelection(.enabled).lineSpacing(storyTime ? 6 : 3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let id = message.photo {
@@ -674,7 +846,11 @@ private struct AIMessageRow: View {
                 if let refs = message.references { AIReferenceView(references: refs) }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.top, grouped ? 4 : 16)
+        .padding(.leading, storyTime && message.mine ? 14 : 0)
+        .overlay(alignment: .leading) {
+            if storyTime && message.mine { Rectangle().fill(.quaternary).frame(width: 2) }
+        }
+        .padding(.top, grouped ? 4 : (storyTime ? 22 : 16))
     }
 
     private var receipt: some View {
@@ -684,6 +860,15 @@ private struct AIMessageRow: View {
 
     private var messageBody: Text {
         guard romance else { return Text(verbatim: message.text) }
+        if storyTime, message.text.hasPrefix("("),
+           let end = message.text.firstIndex(of: ")") {
+            let rest = message.text[message.text.index(after: end)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            var value = AttributedString(String(message.text[...end]))
+            value.font = .subheadline
+            value.foregroundColor = .secondary
+            if !rest.isEmpty { value.append(AttributedString("\n" + rest)) }
+            return Text(value)
+        }
         let first = message.text.prefix { !$0.isNewline }
         if first.hasPrefix("("), first.hasSuffix(")") {
             var action = AttributedString(String(first))

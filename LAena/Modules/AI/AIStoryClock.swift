@@ -7,7 +7,7 @@ enum AIStoryClock {
     private static let hour = #"(?:[0-9]{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열한|열두|열)"#
     private static let clock = #"(?:(오전|오후|새벽|아침|저녁|밤|낮)\s*)?("# + hour + #")\s*(?::([0-5][0-9])|시(?:\s*(반|[0-5]?[0-9])분?)?)"#
     private static let period = #"(?:아침|새벽|오전|오후|점심|낮|저녁|밤|자정|정오)"#
-    private static let elapsedEnd = #"(?:뒤|후|경과|(?:이|가)?\s*(?:지났다|흘렀다|지나고|흐르고|지나|흘러))"#
+    private static let elapsedEnd = #"(?:뒤|후|경과|(?:이|가)?\s*(?:지난\s*(?:뒤|후)|흐른\s*(?:뒤|후)|지났다|흘렀다|지나고(?:\s*나서)?|흐르고|지나|흘러))"#
     private static let day = #"(?:다음\s*날|이튿날|(?:하루|하룻밤|이틀|사흘|나흘|닷새|일주일|[0-9]{1,3}\s*일)\s*"# + elapsedEnd + ")"
     private static let dayPrefix = try? NSRegularExpression(pattern: "^" + day + #"\s*(?:·\s*)?"#)
     private static let timeHint = try? NSRegularExpression(pattern: day + "|시간|분")
@@ -19,7 +19,7 @@ enum AIStoryClock {
     }
 
     // 사용자가 정한 달력만 사용한다. 기기의 지역·타임존이나 현재 날짜는 계산에 관여하지 않는다.
-    private static let calendar: Calendar = {
+    static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         return calendar
@@ -73,15 +73,45 @@ enum AIStoryClock {
 
     static func editedTime(_ label: String, from current: String) -> Move? {
         if let stamp = Stamp(label) {
+            if stamp.clock.contains(":"), minutes(stamp.clock) == nil { return nil }
             let days = Stamp(current).map { stamp.daysSince($0) } ?? 0
             return Move(time: stamp.label(), days: days, newScene: days != 0)
         }
+        if captures(#"^\d{4}\s*(?:년|[-./])"#, in: label) != nil { return nil }
         return move(in: label, from: current, scene: true)
+    }
+
+    static func minutes(_ label: String) -> Int? {
+        if label == "정오" { return 720 }
+        if label == "자정" { return 0 }
+        guard let m = captures("^" + clock + "$", in: label),
+              var h = Int(m[2]) ?? numbers[m[2]], h < 24 else { return nil }
+        if !m[1].isEmpty && h <= 12 {
+            h %= 12
+            if ["오후", "저녁", "밤", "낮"].contains(m[1]) && !(m[1] == "밤" && h == 0) { h += 12 }
+        }
+        return h * 60 + (Int(m[3]) ?? Int(m[4]) ?? (m[4] == "반" ? 30 : 0))
+    }
+
+    static func clockLabel(_ minutes: Int) -> String {
+        let h = minutes / 60
+        return "\(h < 12 ? "오전" : "오후") \(h % 12 == 0 ? 12 : h % 12):" + String(format: "%02d", minutes % 60)
+    }
+
+    // 괄호 안에서 시간 지문과 행동이 쉼표 없이 이어지는 경우에도 첫 시간만 이동한다.
+    private static func actionAfterDay(_ text: String) -> (cue: String, action: String)? {
+        let pattern = #"^[\(（\[\*【]\s*("# + day + #"(?:\s*(?:"# + clock + "|" + period +
+            #"))?)(?:\s*[,，]\s*|\s+)([^()（）\n?!？]{1,120})[)）\]\*】]"#
+        let marked = text.first.map { "(（[*【".contains($0) } ?? false
+        let line = marked ? text : "(\(text))"
+        guard let parts = captures(pattern, in: line) else { return nil }
+        return (parts[1], parts.last ?? "")
     }
 
     static func arrival(in text: String) -> String? {
         // 대사의 약속·질문과 괄호 안에서 실제 도착한 장소를 구분한다.
-        let prefix = String(text.prefix(240))
+        var prefix = String(text.prefix(240))
+        if let cue = actionAfterDay(prefix) { prefix = "(\(cue.action))" }
         let pattern = #"(?:^|\s|[)）])[(（\[*]\s*(?:[^()（）\n,]{1,45}[,，]\s*)?([가-힣A-Za-z0-9][가-힣A-Za-z0-9 ·]{0,35}?)(?:에|으로|로)\s*(?:도착한다|도착했다|도착했어|도착함|도착|들어선다|출근한다)\s*[.。]?\s*[)）\]*]"#
         return captures(pattern, in: prefix)?[1]
     }
@@ -135,7 +165,8 @@ enum AIStoryClock {
         if let m = captures(#"^[\(（\[\*【]?\s*([0-9]{4}[^)）\]\*】\n,，]*)(?:[)）\]\*】\n,，]|$)"#, in: line),
            let stamp = Stamp(m[1]), stamp.clock.isEmpty ||
             captures("^(?:" + clock + "|" + period + ")$", in: stamp.clock) != nil {
-            return editedTime(m[1], from: current)
+            guard let move = editedTime(m[1], from: current), move.days >= 0 else { return nil }
+            return move
         }
         let base = Stamp(current)
         guard let move = relativeMove(in: text, from: base?.clock ?? current, scene: scene) else { return nil }
@@ -149,17 +180,26 @@ enum AIStoryClock {
         let start = #"^[\(（\[\*【]?\s*"#
         let end = #"\s*(?:[)）\]\*】]|\n|$|[.。]\s*$)"#
         let boundary = (scene || marked) ? #"\s*(?:[,，.。)）\]\*】]|\n|$)"# : end
-        let elapsed = #"(?:(\#(hour))\s*시간\s*)?(?:([0-9]{1,4})\s*분)?\s*"# + elapsedEnd
+        let elapsed = #"(?:(\#(hour))\s*시간\s*)?(?:([0-9]{1,4})\s*분|(반))?\s*"# + elapsedEnd
         if let m = captures(start + elapsed + boundary, in: line) {
-            let minutes = (Int(m[1]) ?? numbers[m[1]] ?? 0) * 60 + (Int(m[2]) ?? 0)
+            let minutes = (Int(m[1]) ?? numbers[m[1]] ?? 0) * 60 + (Int(m[2]) ?? (m[3].isEmpty ? 0 : 30))
             if minutes > 0 { return advanceClock(current, by: minutes) }
         }
         let dayStamp = "(" + day + #"(?:\s*(?:"# + clock + "|" + period + "))?)"
         let dayEnd = #"(?:이\s*(?:되었다|됐다|밝았다|되고|밝고))?"# + boundary
-        if let m = captures(start + dayStamp + dayEnd, in: line) {
-            let days = dayCount(m[1])
+        var cue = captures(start + dayStamp + dayEnd, in: line)?[1]
+        if cue == nil, let paired = actionAfterDay(line),
+           captures(#"(?:약속|기억|상상|생각|계획|예정|떠올|기로\s*|다면|면\s)"#, in: paired.action) == nil,
+           captures(#"(?:한다|했다|선다|온다|간다|연다|도착|출근|나선다|일어난다|만난다|감|옴|함)[.。]?\s*$"#, in: paired.action) != nil {
+            cue = paired.cue
+        }
+        if let cue {
+            let days = dayCount(cue)
             guard days > 0 else { return nil }
-            return Move(time: m[1], days: days, newScene: true)
+            // '하루 지나고'는 하루만큼, '다음 날 아침'은 명시한 시간대로 이동한다.
+            let keepTime = timeOfDay(cue).isEmpty && !cue.hasPrefix("다음") && !cue.hasPrefix("이튿") &&
+                !cue.hasPrefix("하룻밤") && minutes(timeOfDay(current)) != nil
+            return Move(time: keepTime ? timeOfDay(current) : cue, days: days, newScene: true)
         }
         if marked || scene {
             if let m = captures(start + "(" + clock + "|" + period + ")" + boundary, in: line),
@@ -193,22 +233,15 @@ enum AIStoryClock {
         guard minutes > 0, minutes < Int.max - 1440 else { return Move(time: current) }
         let value = current.trimmingCharacters(in: .whitespacesAndNewlines)
         let local = timeOfDay(value)
-        if let m = captures("^" + clock + "$", in: local),
-           var h = Int(m[2]) ?? numbers[m[2]], h < 24 {
-            let min = Int(m[3]) ?? Int(m[4]) ?? (m[4] == "반" ? 30 : 0)
-            let hasPeriod = !m[1].isEmpty
-            if hasPeriod && h <= 12 {
-                h %= 12
-                if ["오후", "저녁", "밤", "낮"].contains(m[1]) && !(m[1] == "밤" && h == 0) { h += 12 }
-            }
-            let total = h * 60 + min + minutes
+        if let start = Self.minutes(local) {
+            let hasPeriod = local.first?.isNumber != true
+            let total = start + minutes
             let days = (local == value ? 0 : dayCount(value)) + total / 1440
             let prefix = days == 0 ? "" : (days == 1 ? "다음 날 " : "\(days)일 뒤 ")
             let hour = total / 60 % 24
             let time: String
-            if hasPeriod && !m[3].isEmpty {
-                let label = hour < 12 ? "오전" : "오후"
-                time = "\(prefix)\(label) \(hour % 12 == 0 ? 12 : hour % 12):" + String(format: "%02d", total % 60)
+            if hasPeriod && local.contains(":") {
+                time = prefix + clockLabel(total % 1440)
             } else if hasPeriod {
                 let label = hour < 12 ? "오전" : "오후"
                 let fraction = total % 60 == 0 ? "" : " \(total % 60)분"
@@ -261,7 +294,7 @@ extension AIWorld {
     }
 
     mutating func arrive(at destination: String) {
-        if !place.contains(destination) {
+        if place != destination && !place.hasSuffix(" " + destination) {
             place = destination
             actors.removeAll()
         }
@@ -283,6 +316,22 @@ extension AIWorld {
     mutating func copyClock(from other: Self) {
         time = other.time
         storyDay = other.storyDay
+    }
+
+    func precedes(_ other: Self) -> Bool {
+        if day != other.day { return day < other.day }
+        let a = AIStoryClock.Stamp(time), b = AIStoryClock.Stamp(other.time)
+        if let a, let b, a.date != b.date { return a.date < b.date }
+        guard let start = AIStoryClock.minutes(a?.clock ?? localTime),
+              let previous = AIStoryClock.minutes(b?.clock ?? other.localTime) else { return false }
+        return start < previous
+    }
+
+    mutating func shiftDays(_ days: Int) {
+        guard days > 0 else { return }
+        let stamp = AIStoryClock.Stamp(time)
+        let clock = stamp?.clock ?? localTime
+        moveClock(.init(time: stamp?.label(adding: days) ?? clock, days: days, newScene: true))
     }
 }
 
@@ -311,8 +360,7 @@ extension AIRoom {
             }
             guard count > 0 else { break }
             let message = messages[count - 1]
-            let prior = message.worldAfter ?? AIWorld()
-            if different(prior) { return prior }
+            if let prior = message.worldAfter, different(prior) { return prior }
             if message.chapter?.isCut == true { break }
         }
         return nil
@@ -320,8 +368,74 @@ extension AIRoom {
 
     // 구버전에는 시각 문자열만 있다. 사용자 지문과 장면 전환을 한 번씩만 재생한다.
     // 반복된 AI 답장, 저장 날짜, 마지막 접속 시각으로 날짜를 추정하지 않는다.
-    mutating func recoverStoryDays() {
-        guard usesStoryTime, state.storyDay == nil else { return }
+    @discardableResult
+    mutating func recoverStoryDays() -> Bool {
+        guard usesStoryTime else { return false }
+        let original = state
+        if original.storyDay == nil { importLegacyClock() }
+        let repaired = repairReplyClock()
+        return repaired || original != state
+    }
+
+    // 답변은 극중 날짜를 바꿀 수 없다. 1.8.3에서 이미 잘못 저장한 후보까지 함께 고친다.
+    // 사용자가 편집한 시각은 존중하고, 구버전의 섞인 장소가 남은 역행만 교정한다.
+    private mutating func repairReplyClock() -> Bool {
+        guard messages.count > 1 else { return false }
+        let edits = historyEdits ?? []
+        let byCount = Dictionary(grouping: edits.indices, by: { edits[$0].count })
+        var repaired = false
+        var staleDay: Int?
+        for i in 1..<messages.count {
+            guard let saved = messages[i].worldAfter, let previous = messages[i - 1].worldAfter else {
+                staleDay = nil
+                continue
+            }
+            let justEdited = byCount[i]?.contains {
+                !edits[$0].beforeReply && edits[$0].world.map { $0.day != previous.day } == true
+            } == true
+            let changes = (byCount[i + 1] ?? []).filter { edits[$0].beforeReply && edits[$0].world != nil }
+            if justEdited || changes.contains(where: { edits[$0].explicitClock == true }) ||
+                messages[i].chapter != nil || saved.day >= previous.day {
+                staleDay = nil
+                continue
+            }
+            let reply = messages[i].author != nil
+            let oldLocation = !previous.place.isEmpty && saved.place != previous.place &&
+                saved.place.contains(previous.place) && i >= 2 &&
+                messages[i - 2].worldAfter.map { !$0.place.isEmpty && saved.place.contains($0.place) } == true
+            let followsBadAnswer = choices?.messageID == messages[i].id &&
+                choices?.versions.contains(where: { $0.outOfScene == true }) == true
+            guard (reply && (changes.isEmpty || oldLocation || followsBadAnswer)) || staleDay == saved.day else {
+                staleDay = nil
+                continue
+            }
+            staleDay = saved.day
+            repaired = true
+            var corrected = previous
+            if !reply, let destination = AIStoryClock.arrival(in: messages[i].text) {
+                corrected.arrive(at: destination)
+            }
+            if reply { messages[i].outOfScene = true }
+            messages[i].worldAfter = corrected
+            for j in changes { historyEdits?[j].world = previous }
+            if var set = choices, set.messageID == messages[i].id {
+                set.before = previous
+                for index in set.versions.indices {
+                    if set.versions[index].world.day < previous.day || index == set.selected {
+                        set.versions[index].world = corrected
+                        set.versions[index].outOfScene = true
+                    }
+                }
+                choices = set
+            }
+            if i == messages.count - 1, byCount[i + 1]?.contains(where: {
+                !edits[$0].beforeReply && edits[$0].world != nil
+            }) != true { world = corrected }
+        }
+        return repaired
+    }
+
+    private mutating func importLegacyClock() {
         if messages.isEmpty {
             if let date = AIStoryClock.Stamp(state.time) { world?.time = date.label() }
             return

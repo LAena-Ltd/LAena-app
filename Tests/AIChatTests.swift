@@ -150,6 +150,7 @@ struct AIChatTests {
         try await storyClock()
         try await storyDays()
         try storyCalendar()
+        try await replyClockRecovery()
         try await contactRules()
         try await freeChat()
         try builtInManagement()
@@ -897,6 +898,80 @@ struct AIChatTests {
         state.apply(.init(place: "주방"), by: profile.id, turn: turn)
         precondition(state.place == "시립 도서관")
         print("PASS 달력·윤년·연도 전환 / 누적 분 / 과거 장면 분리 / 구버전 수동 편집 및 재생성")
+    }
+
+    @MainActor
+    private static func replyClockRecovery() async throws {
+        let night = "2024년 12월 31일 화요일 오후 9:10"
+        let morning = "2025년 1월 1일 수요일 오전 8:00"
+        for input in ["(하루 지나고)", "하루가 지난 후", "(하루가 지나고 나서 도서관에 도착한다)", "(24시간 뒤)", "하루 지나고 도서관에 도착한다"] {
+            let move = AIStoryClock.move(in: input, from: night)
+            precondition(move?.days == 1 && move?.time == "2025년 1월 1일 수요일 오후 9:10", input)
+        }
+        let cue = "(하루 지나고 오전 8:00 도서관에 도착한다) 안녕"
+        precondition(AIStoryClock.arrival(in: cue) == "도서관")
+        precondition(AIStoryClock.move(in: cue, from: night)?.time == morning)
+        precondition(AIStoryClock.editedTime("2025-02-29 08:00", from: morning) == nil)
+        precondition(AIStoryClock.editedTime("2025-03-01 27:99", from: morning) == nil)
+        precondition(AIStoryClock.cue(in: "(한 시간 반 뒤)", from: morning)?.hasSuffix("오전 9:30") == true)
+        for line in ["하루 지나고 보자", "(하루 지나고 만나기로 약속한다)", "하루가 지난 후에 갈래?", "(2024-12-31 09:00)"] {
+            precondition(AIStoryClock.move(in: line, from: morning) == nil, line)
+        }
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+        let p = AIProfile(name: "봄", handle: "spring")
+        let yesterday = AIWorld(time: night, storyDay: 3, place: "주방")
+        let today = AIWorld(time: morning, storyDay: 4, place: "도서관")
+        var stale = yesterday
+        stale.place = "도서관과 주방"
+        stale.actors[p.id] = AIActorState(items: "거품기")
+        let first = AIMessage(author: p.id, name: p.name, text: "내일 봐.", worldAfter: yesterday)
+        let arrived = AIMessage(name: "나", text: cue, read: true, worldAfter: today)
+        let wrong = AIMessage(author: p.id, name: p.name, text: "아직 반죽 중이야.", worldAfter: stale)
+        let choices = AIAnswerChoices(messageID: wrong.id, before: stale, unread: [arrived.id], versions: [
+            .init(text: "빵을 굽자.", world: stale, memories: [], outOfScene: true),
+            .init(text: wrong.text, world: stale, memories: [])], selected: 1)
+        let room = AIRoom(members: [p.id], messages: [first, arrived, wrong], romance: AIRomance(), world: stale,
+                          choices: choices, historyEdits: [.init(count: 1, world: today),
+                                                        .init(count: 3, world: stale, beforeReply: true)])
+        var afterArrival = room
+        afterArrival.historyEdits?.insert(.init(count: 2, world: today), at: 1)
+        precondition(afterArrival.recoverStoryDays() && afterArrival.state == today)
+        var deliberate = room
+        deliberate.historyEdits?[1].explicitClock = true
+        precondition(!deliberate.recoverStoryDays() && deliberate.state == stale)
+        try JSONEncoder().encode(AIArchive(profiles: [p], rooms: [room])).write(to: path.appending(path: "conversations.json"))
+        let app = AIChatStore(directory: path, readKey: { "mock" }) { turn, _ in
+            precondition(turn.world == today && turn.timeline.current.map(\.id) == [arrived.id])
+            precondition(turn.alternativeTo == "")
+            return AIResponse(replies: [AIReply(profile: p, text: "좋은 아침!", change: .init(place: "주방"))])
+        }
+        let id = room.id
+        let fixed = app.room(id)!
+        precondition(fixed.state == today && fixed.choices?.before == today && fixed.messages.last?.outOfScene == true)
+        precondition(fixed.messages.map(\.text) == room.messages.map(\.text) && fixed.previousStoryMoment == yesterday)
+        try app.selectAnswer(0, in: id)
+        try app.selectAnswer(1, in: id)
+        app.reroll(id)
+        try await settle(app, id)
+        precondition(app.room(id)?.choices?.selected == 2 && app.room(id)?.state.place == "도서관")
+        for n in [0, 2, 1, 2] {
+            try app.selectAnswer(n, in: id)
+            precondition(app.room(id)?.state.storyStamp == today.storyStamp)
+        }
+        var next = app.room(id)!.state
+        next.shiftDays(1)
+        precondition(next.day == 5 && next.place.isEmpty && next.actors.isEmpty && today.precedes(next))
+        try app.editWorld(next, roomID: id)
+        precondition(app.room(id)?.allowReroll == false)
+        app.reroll(id)
+        precondition(app.typing[id] == nil && app.room(id)?.lastContent?.worldAfter?.day == 4)
+        let reopened = AIChatStore(directory: path, readKey: { nil })
+        precondition(reopened.room(id)?.state == next)
+        reopened.nextScene(id, description: "하루 지나고, 도서관에서 만난다.")
+        precondition(reopened.room(id)?.state.day == 6 && reopened.room(id)?.state.time.hasPrefix("2025년 1월 3일") == true)
+        print("PASS 답변 날짜 역행 복구 / 이전 후보 2개·새 답변·재실행 / 명시적 복원 유지 / 하루 지나고·연말·도착 지문")
     }
 
     @MainActor

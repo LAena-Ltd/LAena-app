@@ -173,6 +173,8 @@ extension AIRoom {
     var state: AIWorld { world ?? AIWorld() }
     var allowReroll: Bool {
         guard let last = messages.last, let author = last.author, last.chapter == nil else { return false }
+        // 날짜만 넘기고 아직 새 대화가 없을 때 어제의 답장을 오늘의 말로 바꾸지 않는다.
+        if usesStoryTime, (last.worldAfter?.day ?? 1) != state.day { return false }
         return members.contains(author)
     }
 

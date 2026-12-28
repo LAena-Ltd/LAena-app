@@ -70,6 +70,7 @@ struct AIChatRoot: View {
             .onAppear {
                 if selection == nil {
                     selection = store.rooms.first { $0.id.uuidString == lastRoom }?.id ?? store.rooms.first?.id
+                    if let selection { collapsed = store.room(selection)?.usesStoryTime == true }
                 }
             }
         }
@@ -296,6 +297,7 @@ struct AIChatRoot: View {
 
     private func open(_ id: UUID) {
         if friends || !rooms.contains(where: { $0.id == id }) { query = ""; filter = .all }
+        collapsed = store.room(id)?.usesStoryTime == true
         selection = id
         friends = false
         showRoom = true
@@ -312,6 +314,9 @@ private struct AIRoomRow: View {
     let room: AIRoom
 
     private var preview: String {
+        if room.messages.last?.outOfScene == true {
+            return room.messages.last(where: { $0.outOfScene != true })?.preview ?? "현재 장면에서 다시 받기"
+        }
         if let message = room.messages.last { return message.preview }
         let members = store.members(room)
         if members.count == 1, let person = members.first {

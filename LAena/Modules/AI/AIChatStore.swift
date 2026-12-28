@@ -45,9 +45,7 @@ final class AIChatStore {
                 archive.recoverAffinity()
                 var migratedClock = false
                 for i in archive.rooms.indices {
-                    let old = archive.rooms[i].state
-                    archive.rooms[i].recoverStoryDays()
-                    if archive.rooms[i].state != old { migratedClock = true }
+                    if archive.rooms[i].recoverStoryDays() { migratedClock = true }
                 }
                 if archive.memory == nil {
                     archive.memory = AIMemoryBook.importing(archive)
@@ -221,6 +219,7 @@ final class AIChatStore {
         }
         let profiles = Set(next.profiles.map(\.id))
         for var room in entry.rooms {
+            room.recoverStoryDays()
             guard Set(room.members).isSubset(of: profiles) else {
                 throw ValidationError("이 방에 참여했던 AI를 휴지통에서 먼저 복구해 주세요.")
             }
@@ -616,7 +615,9 @@ final class AIChatStore {
         if message.chapter?.isCut == true {
             next.memory?.retire(id)
             if updated.inheritedMemories != nil { updated.inheritedMemories = [] }
+            let clock = updated.state
             updated.world?.resetScene()
+            if updated.usesStoryTime { updated.world?.copyClock(from: clock) }
         }
         if let move {
             var world = updated.state
@@ -939,7 +940,7 @@ extension AIChatStore {
         var base = room
         base.messages.removeLast()
         var book = memory
-        let choices: AIAnswerChoices
+        var choices: AIAnswerChoices
         if let current = room.choices {
             choices = current
         } else {
@@ -955,8 +956,14 @@ extension AIChatStore {
             choices = AIAnswerChoices(messageID: last.id, before: before, unread: Set(pending), versions: [original])
         }
         guard choices.messageID == last.id, choices.versions.indices.contains(choices.selected) else { return nil }
+        if room.usesStoryTime {
+            // 재요청뿐 아니라 새 후보와 기존 후보로 전환할 때도 같은 시계를 사용한다.
+            choices.before.copyClock(from: room.state)
+            for i in choices.versions.indices {
+                choices.versions[i].world.copyClock(from: room.state)
+            }
+        }
         base.world = choices.before
-        if room.usesStoryTime { base.world?.copyClock(from: room.state) }
         base.choices = nil
         for i in base.messages.indices.reversed() {
             if base.messages[i].membership != nil { continue }
@@ -987,7 +994,7 @@ extension AIChatStore {
         guard !existing.versions.contains(where: { $0.text == reply.text }) else {
             throw ValidationError("기존 후보와 같은 답변이 왔어요. 원래 답변을 유지했어요.")
         }
-        var world = existing.before
+        var world = base.state
         world.apply(reply.change, by: reply.profile.id, turn: turn)
         var book = prior
         let ids = Set(book.items.map(\.id))

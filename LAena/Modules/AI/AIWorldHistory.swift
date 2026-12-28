@@ -8,6 +8,8 @@ struct AIHistoryEdit: Identifiable, Codable, Sendable {
     var previousRelationship: String?
     var relationship: String?
     var beforeReply = false
+    // 1.8.4부터 사용자가 확인한 시계 편집과 구버전 답변에서 복사된 상태를 구별한다.
+    var explicitClock: Bool?
 }
 
 extension AIRoom {
@@ -15,7 +17,8 @@ extension AIRoom {
         guard world != nil || from != to else { return }
         if historyEdits == nil { historyEdits = [] }
         historyEdits?.append(AIHistoryEdit(count: messages.count, world: world,
-                                            previousRelationship: from, relationship: to))
+                                            previousRelationship: from, relationship: to,
+                                            explicitClock: world == nil ? nil : true))
     }
 
     /// 저장, 초대 취소, 리롤에서 동일한 시점의 장면을 참조한다.

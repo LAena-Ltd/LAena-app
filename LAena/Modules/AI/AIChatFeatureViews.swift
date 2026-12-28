@@ -45,7 +45,8 @@ struct AIRerollControls: View {
                 Divider().frame(height: 14).padding(.horizontal, 7)
             }
             Button { store.reroll(room.id) } label: {
-                Label("다른 답변", systemImage: "arrow.triangle.2.circlepath").frame(minHeight: 36)
+                Label(room.lastContent?.outOfScene == true ? "현재 장면에서 다시 받기" : "다른 답변",
+                      systemImage: "arrow.triangle.2.circlepath").frame(minHeight: 44)
             }
             .accessibilityHint("Gemini에 새 답변 한 개를 요청합니다.")
             Spacer(minLength: 0)
@@ -65,20 +66,17 @@ struct AIReplyIdeasPanel: View {
     @Environment(AIChatStore.self) private var store
     let room: AIRoom
     let ideas: AIReplyIdeas
-    @Binding var text: String
-    let picked: () -> Void
+    let picked: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                Label("내 대답 추천", systemImage: "text.bubble").foregroundStyle(.secondary)
+                Text("보낼 말 고르기").foregroundStyle(.secondary)
                 Spacer()
                 if !ideas.loading {
                     Button("다시 추천", systemImage: "arrow.clockwise") { store.suggestReplies(room.id) }
                         .accessibilityHint("Gemini에 새 추천 3개를 요청합니다.")
                 }
-                Button("추천 닫기", systemImage: "xmark") { store.hideIdeas(room.id) }
-                    .labelStyle(.iconOnly).foregroundStyle(.secondary).frame(width: 32, height: 30)
             }
             .font(.footnote.weight(.medium)).buttonStyle(.borderless)
             if let failure = ideas.failure {
@@ -90,21 +88,15 @@ struct AIReplyIdeasPanel: View {
                 }.padding(.vertical, 6)
             } else {
                 ForEach(ideas.lines, id: \.self) { line in
-                    let selected = text == line
-                    Button {
-                        text = line
-                        picked()
-                    } label: {
+                    Button { picked(line) } label: {
                         Text(verbatim: line).font(.subheadline).lineLimit(3).multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 13).padding(.vertical, 9)
                             .background(AIChatStyle.surface, in: RoundedRectangle(cornerRadius: 13))
-                            .overlay(RoundedRectangle(cornerRadius: 13).stroke(selected ? AIChatStyle.accent : .clear))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("입력창에 넣습니다. 고친 뒤 보낼 수 있어요.")
-                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
         }
@@ -228,15 +220,31 @@ struct AIWorldEditor: View {
     @Environment(\.dismiss) private var dismiss
     let room: AIRoom
     let people: [AIProfile]
+    let clockOnly: Bool
+    @State private var initial: AIWorld
+    @State private var confirmEarlier = false
     @State private var world: AIWorld
     @State private var selected: UUID?
     @State private var error = ""
 
-    init(room: AIRoom, people: [AIProfile]) {
+    init(room: AIRoom, people: [AIProfile], clockOnly: Bool = false) {
         self.room = room
         self.people = people
+        self.clockOnly = clockOnly
+        _initial = State(initialValue: room.state)
         _world = State(initialValue: room.state)
         _selected = State(initialValue: people.first?.id)
+    }
+
+    private func save() {
+        guard store.room(room.id)?.state == initial else {
+            error = "다른 답변으로 장면이 바뀌었어요. 닫고 다시 열어 주세요."
+            return
+        }
+        do {
+            try store.editWorld(world, roomID: room.id)
+            dismiss()
+        } catch { self.error = error.localizedDescription }
     }
 
     private func field(_ label: String, _ value: Binding<String>) -> some View {
@@ -285,43 +293,20 @@ struct AIWorldEditor: View {
             Form {
                 if room.usesStoryTime {
                     Section {
-                        LabeledContent("극중 날짜") {
-                            Text("\(world.day)일차").monospacedDigit()
-                            Button("다음 날", systemImage: "sunrise") {
-                                world.nextDay()
-                            }
-                            .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                        }
-                        field("극중 시간", Binding(get: { world.time == room.state.time ? world.localTime : world.time },
-                                                set: { world.time = $0 }))
-                        HStack {
-                            ForEach([1, 5, 10, 30], id: \.self) { minutes in
-                                Button("+\(minutes)분") {
-                                    world.advanceMinutes(minutes)
-                                }
-                                .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                                .frame(maxWidth: .infinity)
-                            }
-                        }
-                        if let previous = room.previousStoryMoment {
-                            Button {
-                                world.copyClock(from: previous)
-                            } label: {
-                                Label("이전 시각으로 되돌리기 · \(previous.storyStamp)", systemImage: "clock.arrow.circlepath")
-                            }.disabled(previous.storyStamp == world.storyStamp)
-                        }
+                        AIStoryClockControls(world: $world)
                         if room.usesActions { field("장소", $world.place) }
-                    } header: { Text("현재 장면") }
-                    footer: { Text("예를 들어 2026년 4월 1일 오전 9:00처럼 적으면 요일을 계산해요. 대화만으로는 시간이 흐르지 않아요. ‘다음 날’은 장소와 동작을 비우고 관계와 추억을 유지해요.") }
+                    } header: { Text("현재 장면") } footer: {
+                        Text("하루 뒤는 같은 시각으로 이동해요. 날짜가 바뀌면 이전 장소와 동작을 비우고 관계와 기억은 유지해요.")
+                    }
                 }
-                if people.count > 1 {
+                if !clockOnly && people.count > 1 {
                     Section {
                         Picker("기준 캐릭터", selection: $selected) {
                             ForEach(people) { p in Text("\(p.name)  \(p.mention)").tag(Optional(p.id)) }
                         }
                     }
                 }
-                if let person = people.first(where: { $0.id == selected }) {
+                if !clockOnly, let person = people.first(where: { $0.id == selected }) {
                     Section {
                         let score = store.memory.affinity(for: person.id, in: room, rooms: store.archive.rooms)
                         LabeledContent("나에 대한 호감도") {
@@ -331,7 +316,7 @@ struct AIWorldEditor: View {
                     if room.usesActions { actorSection(person) }
                     if people.count > 1 { relationshipSection(person) }
                 }
-                if world != AIWorld() {
+                if !clockOnly && world != AIWorld() {
                     Section {
                         Button("이 방의 상태 초기화", role: .destructive) { world = AIWorld() }
                     } footer: {
@@ -339,22 +324,22 @@ struct AIWorldEditor: View {
                     }
                 }
             }
-            .navigationTitle(room.usesStoryTime ? "장면과 관계" : "캐릭터 관계")
+            .navigationTitle(clockOnly ? "시간 변경" : (room.usesStoryTime ? "장면과 관계" : "캐릭터 관계"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("저장") {
-                        do {
-                            guard store.room(room.id)?.state == room.state else {
-                                error = "새 답변으로 상태가 바뀌었어요. 닫고 다시 열어 주세요."
-                                return
-                            }
-                            try store.editWorld(world, roomID: room.id)
-                            dismiss()
-                        } catch { self.error = error.localizedDescription }
-                    }.disabled(store.typing[room.id] != nil || world == room.state)
+                    Button(clockOnly ? "적용" : "저장") {
+                        if room.usesStoryTime && world.precedes(initial) { confirmEarlier = true }
+                        else { save() }
+                    }.disabled(store.typing[room.id] != nil || world == initial)
                 }
+            }
+            .alert("이전 시각으로 변경할까요?", isPresented: $confirmEarlier) {
+                Button("취소", role: .cancel) {}
+                Button("변경", action: save)
+            } message: {
+                Text("\(initial.storyStamp) → \(world.storyStamp)\n기존 메시지는 그대로 남아요.")
             }
             .alert("장면과 관계", isPresented: .constant(!error.isEmpty)) {
                 Button("확인") { error = "" }
