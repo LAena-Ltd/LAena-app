@@ -21,6 +21,9 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.8.5", date: "2026년 12월 29일", changes: [
+            .init(kind: .fixed, module: .ai, text: "개인·단체 스토리에서도 이름 옆에 프로필 사진을 표시해요. 사진을 누르면 해당 AI의 프로필을 열 수 있어요."),
+        ]),
         LAenaRelease(version: "1.8.4", date: "2026년 12월 29일", changes: [
             .init(kind: .fixed, module: .ai, text: "다른 답변을 고를 때 극중 날짜가 전날로 돌아가는 문제를 고쳤어요. 기존 대화에서 잘못된 답변 시각과 장소를 복구해요."),
             .init(kind: .improved, module: .ai, text: "스토리에서 오른쪽 노트로 시간과 장소, 호감도, 약속을 확인해요. 노트를 접으면 시간 변경과 되돌리기가 입력창 옆으로 옮겨져요."),

@@ -509,7 +509,7 @@ struct AIConversation: View {
             .id(message.id)
             if i == room.messages.count - 1 && room.allowReroll && store.typing[room.id] == nil,
                let author = message.author, store.profile(author) != nil {
-                AIRerollControls(room: room).padding(.leading, room.usesStoryTime ? 0 : 53)
+                AIRerollControls(room: room).padding(.leading, message.outOfScene == true ? 0 : 53)
             }
             if message.chapter == .opening, !group, room.messages.count == 1, let story {
                 VStack(spacing: 8) {
@@ -792,9 +792,7 @@ private struct AIMessageRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 13) {
-            if storyTime {
-                EmptyView()
-            } else if grouped {
+            if grouped {
                 Color.clear.frame(width: 40, height: 1)
             } else if message.mine {
                 AIMyAvatar(size: 40)
@@ -845,10 +843,6 @@ private struct AIMessageRow: View {
                 if grouped && message.mine { receipt }
                 if let refs = message.references { AIReferenceView(references: refs) }
             }.frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.leading, storyTime && message.mine ? 14 : 0)
-        .overlay(alignment: .leading) {
-            if storyTime && message.mine { Rectangle().fill(.quaternary).frame(width: 2) }
         }
         .padding(.top, grouped ? 4 : (storyTime ? 22 : 16))
     }
