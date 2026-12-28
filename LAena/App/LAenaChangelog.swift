@@ -21,6 +21,12 @@ struct LAenaRelease: Identifiable {
 
 enum LAenaChangelog {
     static let releases: [LAenaRelease] = [
+        LAenaRelease(version: "1.8.3", date: "2026년 12월 28일", changes: [
+            .init(kind: .fixed, module: .ai, text: "극중 날짜와 요일을 달력으로 계산해요. 날짜를 직접 바꾸거나 자정을 넘겨도 이전 장면과 현재 대화를 구분해요."),
+            .init(kind: .improved, module: .ai, text: "장면 설정에 ‘다음 날’을 추가했어요. 지난 대사와 약속에는 기록한 날을 표시하고 새 장소에 도착하면 이전 동작을 정리해요."),
+            .init(kind: .new, module: .ai, text: "휴지통에서 AI 계정과 채팅방을 복구할 수 있어요. 삭제 직후에는 채팅 목록의 ‘실행 취소’를 눌러 보세요."),
+            .init(kind: .new, module: .ai, text: "장면을 넘기면 지난 이야기를 요약해 이어 가요. ‘내 대답 추천’으로 세 가지 답장 후보를 받아 볼 수 있어요."),
+        ]),
         LAenaRelease(version: "1.8.2", date: "2026년 12월 22일", changes: [
             .init(kind: .fixed, module: .ai, text: "짧은 대화 뒤 극중 시간이 갑자기 뛰던 문제를 고쳤어요. AI 답장과 리롤은 시계를 바꾸지 않아요."),
             .init(kind: .improved, module: .ai, text: "대화 첫머리에 (5분 뒤)처럼 적거나 장면 설정에서 시간을 조절하세요. ‘이전 시각으로 되돌리기’로 대화와 관계는 유지한 채 시계만 돌릴 수 있어요."),

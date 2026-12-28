@@ -22,6 +22,8 @@ struct AIChatRoot: View {
     @State private var stories = false
     @State private var characters = false
     @State private var managing = false
+    @State private var trashOpen = false
+    @State private var recentDeletion: UUID?
     @State private var memory = false
     @State private var query = ""
     @AppStorage("ai.lastRoom") private var lastRoom = ""
@@ -74,6 +76,14 @@ struct AIChatRoot: View {
         .tint(AIChatStyle.accent)
         .environment(\.colorScheme, theme.colorScheme ?? parentScheme)
         .onChange(of: selection) { _, id in if let id { lastRoom = id.uuidString } }
+        .onChange(of: store.trash.count) { before, after in
+            recentDeletion = after > before ? store.trash.first?.id : nil
+        }
+        .task(id: recentDeletion) {
+            guard let current = recentDeletion else { return }
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            if recentDeletion == current { recentDeletion = nil }
+        }
         .sheet(isPresented: $stories) { AIStoryBrowser(open: open) }
         .onChange(of: store.rooms.map(\.id)) { _, ids in
             if let selection, !ids.contains(selection) { self.selection = nil; showRoom = false }
@@ -82,20 +92,21 @@ struct AIChatRoot: View {
             NavigationStack { AIMemoryHome(modal: true) }
         }
         .sheet(isPresented: $managing) { AIBuiltInManager() }
+        .sheet(isPresented: $trashOpen) { NavigationStack { AITrashView(modal: true) } }
         .sheet(isPresented: $characters) { AICharacterLibrary(open: open) }
         .sheet(item: $editor) { person in
             AIProfileEditor(value: person, startChat: { id, romance in openDirect(id, romance: romance) })
         }
         .sheet(item: $roomEditor) { room in AIRoomEditor(value: room, saved: open) }
         .sheet(isPresented: $settings) { NavigationStack { AISettings(modal: true) } }
-        .alert("채팅방 삭제", isPresented: .constant(removing != nil), presenting: removing) { room in
+        .alert("채팅방을 휴지통으로 옮길까요?", isPresented: .constant(removing != nil), presenting: removing) { room in
             Button("취소", role: .cancel) { removing = nil }
-            Button("삭제", role: .destructive) {
+            Button("휴지통으로 이동", role: .destructive) {
                 store.removeRoom(room.id)
                 if selection == room.id { selection = nil }
                 removing = nil
             }
-        } message: { room in Text("‘\(store.title(room))’의 대화, 사진, 이 방에서 생긴 자동 기억이 삭제돼요.") }
+        } message: { room in Text("‘\(store.title(room))’의 대화, 사진, 저장본과 이 방에서 생긴 기억을 보관해요. 휴지통에서 다시 복구할 수 있어요.") }
         .alert("AI 채팅", isPresented: .constant(store.alert != nil)) {
             Button("확인") { store.alert = nil }
         } message: { Text(store.alert ?? "") }
@@ -129,6 +140,7 @@ struct AIChatRoot: View {
             HStack {
                 appMenu
                 Spacer()
+                AIIconButton("휴지통 및 복구", store.trash.isEmpty ? "trash" : "trash.fill") { trashOpen = true }
                 Menu {
                     Button("새 채팅", systemImage: "square.and.pencil") { roomEditor = AIRoom(members: []) }
                     Button("AI 만들기", systemImage: "person.badge.plus") { editor = AIProfile() }
@@ -138,6 +150,17 @@ struct AIChatRoot: View {
                 }.accessibilityLabel("새 채팅 또는 AI 만들기")
             }.padding(.leading, 17).padding(.trailing, 8).frame(height: 60)
             Divider()
+            if let recentDeletion, let entry = store.trash.first(where: { $0.id == recentDeletion }) {
+                HStack(spacing: 8) {
+                    Text("‘\(entry.name)’ 휴지통으로 이동").lineLimit(2)
+                    Spacer(minLength: 0)
+                    Button("실행 취소") {
+                        do { try store.restoreTrash(entry.id) }
+                        catch { store.alert = error.localizedDescription }
+                    }.fontWeight(.semibold).fixedSize().frame(minHeight: 44)
+                }.font(.subheadline).padding(.horizontal, 13)
+                    .background(AIChatStyle.accent.opacity(0.10))
+            }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField(friends ? "이름 또는 계정 검색" : "친구나 메시지 찾기", text: $query)

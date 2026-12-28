@@ -150,6 +150,11 @@ struct AIBuiltInManager: View {
                     AICharacter.all.contains { $0.id == p.characterID && $0.matches(query) }
             }
             List {
+                NavigationLink {
+                    AITrashView()
+                } label: {
+                    Label("휴지통 및 복구", systemImage: "trash")
+                }
                 Section {
                     HStack {
                         Text("\(keys.filter { store.archive.enabled($0) }.count) / \(keys.count) 사용 중")
@@ -171,16 +176,16 @@ struct AIBuiltInManager: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "이름, 계정, 작품 검색")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { dismiss() } } }
-            .alert("‘\(pending?.name ?? "")’ 삭제", isPresented: Binding(
+            .alert("‘\(pending?.name ?? "")’ 휴지통으로 이동", isPresented: Binding(
                 get: { pending != nil }, set: { if !$0 { pending = nil } }), presenting: pending) { p in
                 Button("취소", role: .cancel) {}
-                Button("영구 삭제", role: .destructive) {
+                Button("휴지통으로 이동", role: .destructive) {
                     guard let key = p.builtInKey else { return }
                     do { try store.deleteBuiltIn(key) }
                     catch { self.error = error.localizedDescription }
                 }
             } message: { p in
-                if let key = p.builtInKey { Text(store.deletionNotice(key)) }
+                Text(store.deletionNotice(p))
             }
             .alert("변경할 수 없어요", isPresented: .constant(!error.isEmpty)) {
                 Button("확인") { error = "" }

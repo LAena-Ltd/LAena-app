@@ -72,7 +72,8 @@ private extension AIWorld {
             guard before != after else { return }
             values.append(.init(category: .scene, label: label, before: before, after: after))
         }
-        compare("극중 시간", old.time, time)
+        if old.day != day { compare("극중 날짜", "\(old.day)일차", "\(day)일차") }
+        compare("극중 시간", old.localTime, localTime)
         compare("장소", old.place, place)
         for id in Set(actors.keys).union(old.actors.keys).sorted(by: { $0.uuidString < $1.uuidString }) {
             let before = old.actors[id] ?? AIActorState()
@@ -127,7 +128,7 @@ extension AIRoom {
                 world = next
             }
             guard !changes.isEmpty else { return }
-            result.append(.init(id: id, messageID: message?.id, title: title, time: world.time,
+            result.append(.init(id: id, messageID: message?.id, title: title, time: world.day > 1 ? world.storyStamp : world.time,
                                 place: world.place, quote: quote, changes: changes))
         }
         func manual(_ edit: AIHistoryEdit, at message: AIMessage?) {

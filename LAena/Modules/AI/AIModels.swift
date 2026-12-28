@@ -80,6 +80,8 @@ struct AIMessage: Identifiable, Codable, Sendable {
     var proactive: Bool?
     var worldAfter: AIWorld?
     var replyMemoryIDs: Set<UUID>?
+    var outOfScene: Bool?
+    var recap: AIRecap?  // 장면 전환에만 저장. 빈 글은 이어 줄 내용이 없다는 뜻
     var mine: Bool { author == nil && chapter == nil && membership == nil }
     var preview: String { photo == nil ? text : (text.isEmpty ? "사진" : "사진 · \(text)") }
 
@@ -194,11 +196,24 @@ struct AIRoom: Identifiable, Codable, Sendable {
     }
 }
 
+/// 삭제한 계정과 그 계정만 있는 방, 또는 개별 채팅방. 원래 ID로 연결을 복구한다.
+struct AITrashItem: Codable, Identifiable {
+    var id = UUID()
+    var date = Date()
+    let name: String
+    var profile: AIProfile?
+    var rooms: [AIRoom] = []
+    var wasPaused = false
+    var departures: [UUID: UUID] = [:]
+}
+
 struct AIArchive: Codable {
     var profiles: [AIProfile]
     var rooms: [AIRoom]
     var disabledBuiltIns: Set<String>?
     var deletedBuiltIns: Set<String>?
+    var trash: [AITrashItem]?
+    var trashedMemories: [AIMemory]?
     var memory: AIMemoryBook?
     var storyStyleVersion: Int? = 2
     var contactHistory: [Date]?
@@ -220,6 +235,26 @@ struct AIArchive: Codable {
     func enabled(_ key: String?) -> Bool {
         guard let key else { return true }
         return disabledBuiltIns?.contains(key) != true && deletedBuiltIns?.contains(key) != true
+    }
+
+    // AI와 방을 따로 지워도 둘 다 복원될 때까지 해당 기억을 회상·호감도 계산에서 제외한다.
+    mutating func reconcileTrash() {
+        let people = Set(profiles.map(\.id))
+        let sources = Set(rooms.map(\.id))
+        let held = Set((trash ?? []).compactMap { $0.profile?.id })
+        let hidden = Set((trash ?? []).flatMap { $0.rooms.map(\.id) })
+        var active: [AIMemory] = []
+        var inactive: [AIMemory] = []
+        for note in (memory?.items ?? []) + (trashedMemories ?? []) {
+            if people.contains(note.owner), sources.contains(note.roomID) {
+                active.append(note)
+            } else if (people.contains(note.owner) || held.contains(note.owner)) &&
+                        (sources.contains(note.roomID) || hidden.contains(note.roomID)) {
+                inactive.append(note)
+            }
+        }
+        memory?.items = active.sorted { $0.date < $1.date }
+        trashedMemories = inactive.isEmpty ? nil : inactive
     }
 
     // 이전 기본 친구는 고정 ID가 없었다. 같은 이름만으로 사용자의 계정을 분류하지 않는다.
@@ -259,6 +294,9 @@ struct AITurn: Sendable {
     var alternativeTo: String?
     let playMode: AIPlayMode
     let afterCut: Bool
+    var recap: AIRecap?
+    var recapThrough: String?
+    let requestedAt = Date()
     let user: String
     let model: String
     let directory: URL
@@ -279,10 +317,14 @@ struct AITurn: Sendable {
         usesStoryTime = room.usesStoryTime
         // 전환 이전 기록은 기기에만 남긴다. 거부된 장면의 글과 사진도 다음 요청에 싣지 않는다.
         if let cut = room.messages.lastIndex(where: { $0.chapter?.isCut == true }) {
-            messages = room.recentContent(32, from: cut)
+            messages = room.recentContent(32, from: cut).filter { $0.outOfScene != true }
             afterCut = true
+            recap = room.recap(for: self.playMode)
+            if usesStoryTime, cut > 0 {
+                recapThrough = (room.worldAt(cut) ?? AIWorld()).relativeStamp(to: world.day)
+            }
         } else {
-            messages = room.recentContent(32)
+            messages = room.recentContent(32).filter { $0.outOfScene != true }
             afterCut = false
         }
         // 단체 스토리에서만 현재 참여자가 마지막으로 합류한 시점을 표시한다.
@@ -319,6 +361,52 @@ struct AITurn: Sendable {
     static func file(_ id: UUID, at directory: URL) -> URL {
         directory.appending(path: id.uuidString + ".jpg")
     }
+}
+
+extension AITurn {
+    var hasExplicitArrival: Bool {
+        guard usesActions, let last = messages.last, last.mine else { return false }
+        return AIStoryClock.arrival(in: last.text) != nil
+    }
+
+    func timestamp(_ message: AIMessage) -> String {
+        if usesStoryTime { return (message.worldAfter ?? AIWorld()).relativeStamp(to: world.day) }
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: message.date),
+                                           to: calendar.startOfDay(for: requestedAt)).day ?? 0
+        return AIStoryClock.relativeDay(days) + " · " + message.date.formatted(date: .numeric, time: .shortened)
+    }
+
+    /// 지난 날짜의 발언은 현재 주고받는 user/model 턴에서 빼고 출처가 있는 회상으로만 보낸다.
+    /// 일반 채팅에서 날짜가 넘어간 뒤 전송을 재시도한 마지막 입력은 여전히 답장 대상이다.
+    var timeline: (past: [[String: String]], current: ArraySlice<AIMessage>) {
+        let current = messages.suffix(from: messages.lastIndex(where: { message in
+            if usesStoryTime { return (message.worldAfter?.day ?? 1) != world.day }
+            return !Calendar.current.isDate(message.date, inSameDayAs: requestedAt) && !(message.mine && !message.read)
+        }).map { $0 + 1 } ?? 0)
+        let past: [[String: String]] = messages[..<current.startIndex].compactMap { message in
+            let speaker = members.first { $0.id == message.author }?.mention ?? message.name
+            var text = String(message.text.prefix(600))
+            if usesActions {
+                // 끝난 동작이 현재 지문으로 재생되지 않게 지난 날짜의 대사만 인용한다.
+                text = text.replacingOccurrences(of: #"^(?:\s*[(（][^()（）]*[)）]\s*)+"#, with: "", options: .regularExpression)
+                if text.isEmpty && message.photo == nil && joinedAfter[message.id] == nil { return nil }
+            }
+            var row = ["when": timestamp(message), "speaker": speaker, "message": text]
+            if let arrivals = joinedAfter[message.id] { row["joinedAfter"] = arrivals.joined(separator: ", ") }
+            if message.photo != nil { row["photo"] = "과거 첨부 생략" }
+            return row
+        }
+        return (past, current)
+    }
+
+    static let timeGuidance = """
+        when은 그 말을 하거나 기억을 기록한 시점이야. ‘오늘·내일·어제’는 그때 기준으로 해석해. 어제 한 ‘내일 보자’는 오늘의 약속이지 이미 만났다는 뜻이 아니야.
+        이전 날짜의 대화는 끝난 과거야. 현재 대화에 먼저 반응해. 어제의 질문에 새로 답하거나 그때의 동작·접촉·소지품·장소가 여전히 이어진다고 가정하지 마.
+        관계와 약속은 기억하되 관련 있을 때만 자연스럽게 과거형으로 언급해. 날짜만 바뀌고 실제로 몇 분 지난 경우에는 그 짧은 경과와 현재 상태를 따라.
+        사용자의 도착 지문과 새 장소가 우선이야. 이전 장소의 행동을 중계하거나 서로 다른 장소를 섞지 마. 떨어진 인물이 현장 인사를 듣는다고 가정하지 마.
+        날짜가 불명확한 기억에 시점을 붙이거나 빈 시간 동안 있었던 일을 지어내지 마. 날짜 표시는 내부 참고용이야.
+        """
 }
 
 struct AIReply: Sendable {

@@ -254,7 +254,7 @@ struct AIRomanceMenu: View {
             Button(room.isGroup ? "대화 방식과 관계 설정" : "관계와 문체 설정", systemImage: "slider.horizontal.3", action: edit)
             if room.lastContent != nil {
                 Menu("장면 넘기기", systemImage: "forward.end") {
-                    Section("이전 장면의 기록은 기기에 남고 새 대화에 보내지 않아요.") {
+                    Section("지난 이야기를 요약해 이어 가요. 원래 대화는 기기에 남아요.") {
                         ForEach(transitions, id: \.self) { line in
                             Button(line) { store.nextScene(room.id, description: line) }
                         }
@@ -285,6 +285,13 @@ struct AIChapterBreak: View {
                 Rectangle().fill(.quaternary).frame(height: 1)
             }
             Text(message.text).italic().multilineTextAlignment(.center).font(.subheadline)
+            if let recap = message.recap?.text, !recap.isEmpty {
+                DisclosureGroup("지난 이야기") {
+                    Text(verbatim: recap).font(.footnote).foregroundStyle(.secondary).lineSpacing(3)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                }.font(.footnote.weight(.medium)).tint(.secondary)
+            }
         }.frame(maxWidth: 520).padding(.vertical, 10)
     }
 }

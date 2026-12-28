@@ -340,7 +340,7 @@ struct AIConversation: View {
         return previous.membership == nil && now.membership == nil &&
             previous.chapter == nil && now.chapter == nil &&
             previous.author == now.author && previous.name == now.name &&
-            (room.usesStoryTime ? previous.worldAfter?.time == now.worldAfter?.time :
+            (room.usesStoryTime ? previous.worldAfter?.storyStamp == now.worldAfter?.storyStamp :
              (now.date.timeIntervalSince(previous.date) < 300 && Calendar.current.isDate(previous.date, inSameDayAs: now.date)))
     }
 
@@ -375,9 +375,9 @@ struct AIConversation: View {
     @ViewBuilder private var messageRows: some View {
         beginning
         ForEach(Array(room.messages.enumerated()), id: \.element.id) { i, message in
-            if room.usesStoryTime, let time = message.worldAfter?.time, !time.isEmpty,
-               i == 0 || time != room.messages[i - 1].worldAfter?.time {
-                Label(time, systemImage: "clock").font(.caption.weight(.semibold))
+            if room.usesStoryTime, let moment = message.worldAfter, moment.day > 1 || !moment.time.isEmpty,
+               i == 0 || moment.storyStamp != room.messages[i - 1].worldAfter?.storyStamp {
+                Label(moment.storyStamp, systemImage: "clock").font(.caption.weight(.semibold))
                     .foregroundStyle(AIChatStyle.accent).multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity).padding(.top, 16)
             } else if !room.usesStoryTime && (i == 0 || !Calendar.current.isDate(room.messages[i - 1].date, inSameDayAs: message.date)) {
@@ -433,6 +433,12 @@ struct AIConversation: View {
             .id(message.id)
             if i == room.messages.count - 1 && room.allowReroll && store.typing[room.id] == nil,
                let author = message.author, store.profile(author) != nil {
+                if message.outOfScene == true {
+                    Label("이전 장소가 섞여 대화 맥락에서 제외했어요. ‘다른 답변’으로 현재 장면에서 다시 받을 수 있어요.",
+                          systemImage: "clock.arrow.circlepath")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 53)
+                }
                 AIRerollControls(room: room).padding(.leading, 53)
             }
             if message.chapter == .opening, !group, room.messages.count == 1, let story {
@@ -482,6 +488,9 @@ struct AIConversation: View {
         }
     }
 
+    private var canPass: Bool { room.lastContent != nil && store.canResume(room) && !focused && !ready }
+    private var canAskIdeas: Bool { store.canSuggest(room) && store.ideas(for: room) == nil && !ready }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 9) {
             if let failure = store.failures[room.id] {
@@ -501,11 +510,24 @@ struct AIConversation: View {
                 }
             } else if let last = room.lastContent, last.mine && !last.read {
                 Button("다시 답장 받기", systemImage: "arrow.clockwise") { store.resume(room.id) }.font(.footnote)
-            } else if let last = room.lastContent, store.canResume(room) && !focused && !ready {
-                Button(last.chapter?.isCut == true ? "새 장면 시작" : (room.usesActions ? "다른 인물로 이어가기" : "다른 멤버에게 넘기기"),
-                       systemImage: "arrow.turn.up.right") {
-                    if caption.hasDirectAPIKey { store.resume(room.id) } else { settings() }
+            } else if canPass || canAskIdeas {
+                HStack(spacing: 18) {
+                    if canPass {
+                        Button(room.lastContent?.chapter?.isCut == true ? "새 장면 시작" : (room.usesActions ? "다른 인물로 이어가기" : "다른 멤버에게 넘기기"),
+                               systemImage: "arrow.turn.up.right") {
+                            if caption.hasDirectAPIKey { store.resume(room.id) } else { settings() }
+                        }
+                    }
+                    if canAskIdeas {
+                        Button("내 대답 추천", systemImage: "text.bubble") {
+                            if caption.hasDirectAPIKey { store.suggestReplies(room.id) } else { settings() }
+                        }
+                    }
                 }.font(.footnote.weight(.medium))
+            }
+            // 직접 쓰던 글을 덮어쓰지 않도록, 추천에 없는 글을 적는 동안에는 접어 둔다.
+            if let ideas = store.ideas(for: room), text.isEmpty || ideas.lines.contains(text) {
+                AIReplyIdeasPanel(room: room, ideas: ideas, text: $text) { focused = true }
             }
             if let photo, let image = UIImage(data: photo) {
                 Image(uiImage: image).resizable().scaledToFill()

@@ -72,6 +72,7 @@ struct AIMemory: Identifiable, Codable, Sendable {
 struct AIMemoryContext: Sendable {
     struct Fact: Encodable, Sendable {
         let date: String?
+        let when: String?
         let scope: String
         let kind: String
         let text: String
@@ -232,6 +233,16 @@ struct AIMemoryBook: Codable, Sendable {
         guard !active.isEmpty else { return result }
         let visible = visibleIDs(in: room, rooms: rooms)
         let scores = affinityIDs(in: room, rooms: rooms)
+        let mismatched = Set(room.messages.lazy.filter { $0.outOfScene == true }.flatMap { $0.replyMemoryIDs ?? [] })
+        // 저장 시점의 메시지와 연결되는 기억만 이 이야기의 날짜에 배치한다.
+        // 저장본에서 물려받은 기억도 같은 메시지 ID를 가진다. 다른 방의 날짜는 비교할 수 없다.
+        var moments: [UUID: AIWorld] = [:]
+        if turn.usesStoryTime, !visible.isEmpty {
+            for message in room.messages {
+                guard let ids = message.replyMemoryIDs else { continue }
+                for id in ids where visible.contains(id) { moments[id] = message.worldAfter ?? AIWorld() }
+            }
+        }
         let topics = Self.keywords(String((turn.messages.last?.text ?? "").prefix(500)))
         let pending = turn.messages.reversed().prefix { $0.mine && !$0.read }
         let candidates = turn.speakers.filter { active.contains($0.id) }
@@ -242,7 +253,7 @@ struct AIMemoryBook: Codable, Sendable {
         for speaker in candidates {
             // 그룹은 한 요청을 공유한다. 모든 참여자가 들은 기억만 그룹에 넣는다. @호명도 마찬가지다.
             let available = items.filter {
-                $0.owner == speaker.id && visible.contains($0.id)
+                $0.owner == speaker.id && visible.contains($0.id) && !mismatched.contains($0.id)
             }
             let scored = items.filter { $0.owner == speaker.id && scores.contains($0.id) }
             guard !available.isEmpty || !scored.isEmpty else { continue }
@@ -257,8 +268,11 @@ struct AIMemoryBook: Codable, Sendable {
             ranked.sort { $0.1 == $1.1 ? $0.0.date > $1.0.date : $0.1 > $1.1 }
             let limit = min(8, remaining, max(1, 24 / candidates.count))
             let facts = ranked.prefix(limit).map { $0.0 }.sorted { $0.date < $1.date }.map { item in
-                AIMemoryContext.Fact(date: turn.usesStoryTime ? nil : item.date.ISO8601Format(), scope: item.witnesses.count > 1 ? "단체" : "개인",
-                                     kind: item.kind.title, text: item.text)
+                let when = moments[item.id]?.relativeStamp(to: turn.world.day) ?? "과거 기억 · 시점 미상"
+                return AIMemoryContext.Fact(date: turn.usesStoryTime ? nil : item.date.ISO8601Format(),
+                                            when: turn.usesStoryTime ? when : nil,
+                                            scope: item.witnesses.count > 1 ? "단체" : "개인",
+                                            kind: item.kind.title, text: item.text)
             }
             remaining -= facts.count
             result.recalls[speaker.id] = .init(facts: facts, affinity: AIMemoryContext.affinity(scored))

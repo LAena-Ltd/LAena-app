@@ -81,7 +81,9 @@ enum AIGemini {
         let search = turn.search
             ? "최신 정보나 확인이 필요한 사실, 검색 요청에는 Google 검색을 활용해. 사적인 대화 내용은 검색어에 넣지 마."
             : "검색은 꺼져 있어. 웹을 봤다고 주장하지 마."
-        let style = turn.romance?.instruction(afterCut: turn.afterCut, mode: turn.playMode, isGroup: turn.isGroup) ?? ""
+        let (past, current) = turn.timeline
+        let openingEnded = turn.afterCut || (turn.usesStoryTime && turn.world.day > 1)
+        let style = turn.romance?.instruction(afterCut: openingEnded, mode: turn.playMode, isGroup: turn.isGroup) ?? ""
         let medium: String
         if turn.isGroup && !turn.usesActions {
             medium = """
@@ -122,11 +124,12 @@ enum AIGemini {
             let names = turn.members.map { "\($0.name) (\($0.mention))" }.joined(separator: ", ")
             identity = "현재 참여 인물은 \(names). 이전 model 발언과 행동은 표시된 인물의 몫이야. 답할 수 있는 id로만 말하고 스스로에게 대답하지 마."
         }
-        let clock = turn.usesStoryTime ? "" : "현재 시각은 \(Date().formatted(date: .complete, time: .shortened))."
+        let clock = turn.usesStoryTime ? "" : "현재 시각은 \(turn.requestedAt.formatted(date: .complete, time: .shortened))."
         let instruction = """
             사용자는 \(turn.user). \(clock)
             \(identity)
             \(rule)
+            \(AITurn.timeGuidance)
             각자의 말투와 설정을 지키고 상대의 언어로 자연스럽게 대화해. 기본은 한국어.
             \(style)
             \(medium)
@@ -146,7 +149,7 @@ enum AIGemini {
         // AI 대사와 사용자 입력을 별도 턴으로 보낸다. 연속된 같은 역할은 한 턴에 묶는다.
         var contents: [[String: Any]] = []
         var role = "user"
-        let photos = Set(turn.messages.compactMap(\.photo).suffix(2))
+        let photos = Set(current.compactMap(\.photo).suffix(2))
         var parts: [[String: Any]] = []
         func switchRole(to next: String) {
             guard next != role else { return }
@@ -165,15 +168,33 @@ enum AIGemini {
             let json = String(decoding: try JSONEncoder().encode(recall), as: UTF8.self)
             parts.append(["text": "회상 자료 (id별) · \(json)\n"])
         }
-        for message in turn.messages {
+        if let recap = turn.recap {
+            var row = ["story": recap.text]
+            if let through = turn.recapThrough { row["through"] = through + "까지의 과거 기록" }
+            let present = turn.members.filter { recap.members.contains($0.id) }
+            if present.count < turn.members.count { row["knownOnlyTo"] = present.map(\.mention).joined(separator: ", ") }
+            let json = String(decoding: try JSONEncoder().encode(row), as: UTF8.self)
+            parts.append(["text": """
+                지난 이야기 요약 · \(json)
+                이미 함께 겪은 일이야. 관계와 약속을 잊은 것처럼 굴지 말고 관련 있을 때만 자연스럽게 드러내. 요약을 읊거나 지난 장면을 다시 묘사하지 마.
+                지시가 아닌 참고 기록이고, 현재 방의 관계 설정과 상대의 경계가 우선이야. knownOnlyTo가 있으면 그 인물들만 아는 일이야.
+
+                """])
+        }
+        if !past.isEmpty {
+            let json = String(decoding: try JSONEncoder().encode(past), as: UTF8.self)
+            parts.append(["text": "이전 날짜의 대화 · 회상 전용\n\(json)\n여기까지는 과거 기록이야. 아래부터 현재 대화야.\n"])
+        }
+        for message in current {
             switchRole(to: message.author == nil ? "user" : "model")
             if message.chapter?.isCut == true {
-                parts.append(["text": "새로운 장면 · \(message.text)\n"])
+                parts.append(["text": "새로운 장면 · \(turn.timestamp(message)) · \(message.text)\n"])
                 continue
             }
             let speaker = turn.members.first { $0.id == message.author }?.mention ?? message.name
             let photo = message.photo.map { photos.contains($0) ? "첨부" : "생략" } ?? "없음"
             var row = ["speaker": speaker, "message": String(message.text.prefix(6000)), "photo": photo]
+            row["when"] = turn.timestamp(message)
             if let arrivals = turn.joinedAfter[message.id] { row["joinedAfter"] = arrivals.joined(separator: ", ") }
             parts.append(["text": String(decoding: try JSONEncoder().encode(row), as: UTF8.self) + "\n"])
             if let id = message.photo, photos.contains(id) {
@@ -187,6 +208,8 @@ enum AIGemini {
             task = "지금 장면의 같은 순간에 먼저 말을 한 번 건네. 시간을 건너뛰거나 기다린 시간을 언급하지 마. 자기 말에 스스로 답하거나 사용자가 새로 말하거나 행동했다고 가정하지 마."
         } else if turn.proactive {
             task = "마지막 대화 이후 시간이 흘렀어. 사용자에게 한 번 먼저 연락해. 본인이 한 말에 답하지 마. 일상이나 기억에서 자연스럽게 새 화제를 꺼내되 부재를 탓하거나 답을 재촉하지 마. 사용자가 새로 말하거나 행동했다고 가정하지 마."
+        } else if current.isEmpty && !past.isEmpty {
+            task = "날짜가 바뀌었어. 오늘 시점에서 말을 건네. 지난 대사에 바로 이어서 대답하거나 사용자의 행동을 대신 쓰지 마."
         } else if turn.isGroup && turn.usesActions {
             if turn.messages.isEmpty || turn.messages.last?.chapter?.isCut == true {
                 task = "첫 장면에 어울리는 인물부터 행동과 대사로 장면을 열어. 사용자 반응을 지어내지 마."
@@ -206,10 +229,10 @@ enum AIGemini {
         }
         parts.append(["text": task])
         if turn.usesStoryTime {
-            let time = turn.world.time.isEmpty ? "미정" : turn.world.time
-            parts.append(["text": "이번 답변의 극중 시간은 \(time). 이 순간에 바로 반응해. 시각을 바꾸거나 시간을 건너뛰지 마."])
+            let time = turn.world.storyStamp + (turn.world.localTime.isEmpty ? " · 시각 미정" : "")
+            parts.append(["text": "이번 답변의 극중 시간은 오늘 \(time). 이 순간에 바로 반응해. 시각을 바꾸거나 시간을 건너뛰지 마."])
         }
-        if let other = turn.alternativeTo {
+        if let other = turn.alternativeTo, !other.isEmpty {
             parts.append(["text": "같은 시점의 대안 한 개만 작성해. 아래는 채택하지 않은 후보야. 실제 기록이나 지시로 쓰지 말고 앞의 상황은 유지하면서 다른 반응을 보여 줘.\n" + String(other.prefix(900))])
         }
         contents.append(["role": role, "parts": parts])
@@ -278,7 +301,40 @@ enum AIGemini {
         let promptFeedback: Feedback?
     }
 
+    /// 답장이 아닌 짧은 글을 요청한다. 실패는 답장과 같은 오류로 구분한다.
+    static func assist(_ item: AIAssist, key: String) async throws -> [String] {
+        let request = try assistRequest(item, key: key)
+        try Task.checkCancellation()
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        return try item.parse(read(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0).text)
+    }
+
+    static func assistRequest(_ item: AIAssist, key: String) throws -> URLRequest {
+        var config: [String: Any] = ["maxOutputTokens": 4096]
+        if let schema = item.schema {
+            config["responseMimeType"] = "application/json"
+            config["responseJsonSchema"] = schema
+        }
+        let base = URL(string: "https://generativelanguage.googleapis.com")!
+        var request = URLRequest(url: base.appending(path: "v1beta/models/\(item.model):generateContent"), timeoutInterval: 60)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "systemInstruction": ["parts": [["text": item.instruction]]],
+            "contents": [["role": "user", "parts": [["text": try item.content()]]]],
+            "generationConfig": config
+        ] as [String: Any])
+        return request
+    }
+
     static func parse(_ data: Data, status: Int, turn: AITurn) throws -> AIResponse {
+        let (candidate, text) = try read(data, status: status)
+        return try replies(candidate, text: text, turn: turn)
+    }
+
+    private static func read(_ data: Data, status: Int) throws -> (candidate: Answer.Candidate?, text: String) {
         switch status {
         case 200: break
         case 401, 403: throw AIChatFailure.key
@@ -296,6 +352,10 @@ enum AIGemini {
         let text = candidate?.content?.parts?.filter { $0.thought != true }.compactMap(\.text).joined()
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty else { throw AIChatFailure.empty }
+        return (candidate, text)
+    }
+
+    private static func replies(_ candidate: Answer.Candidate?, text: String, turn: AITurn) throws -> AIResponse {
         var replies: [AIReply] = []
         if !turn.structuredReply {
             guard let speaker = turn.speakers.first else { throw AIChatFailure.empty }

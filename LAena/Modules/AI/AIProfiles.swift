@@ -203,7 +203,7 @@ struct AIProfileEditor: View {
                                 catch { self.error = error.localizedDescription }
                             }
                         }
-                        Button("AI 계정 삭제", role: .destructive) { confirm = true }
+                        Button("AI 계정을 휴지통으로 이동", role: .destructive) { confirm = true }
                     }
                 }
             }
@@ -215,13 +215,13 @@ struct AIProfileEditor: View {
                     Button(exists ? "저장" : "만들기") { save(open: false) }.disabled(warning != nil)
                 }
             }
-            .confirmationDialog("이 AI를 삭제할까요?", isPresented: $confirm, titleVisibility: .visible) {
-                Button("계정 삭제", role: .destructive) {
+            .confirmationDialog("이 AI를 휴지통으로 옮길까요?", isPresented: $confirm, titleVisibility: .visible) {
+                Button("휴지통으로 이동", role: .destructive) {
                     do { try store.removeProfile(value); dismiss() }
                     catch { self.error = error.localizedDescription }
                 }
             } message: {
-                Text(value.builtInKey.map { store.deletionNotice($0) } ?? "참여 중인 방에서 빠지고 프로필과 사진이 삭제돼요. 기존 메시지는 남아요.")
+                Text(store.deletionNotice(value))
             }
             .alert("프로필을 변경할 수 없어요", isPresented: .constant(!error.isEmpty)) {
                 Button("확인") { error = "" }
@@ -404,6 +404,13 @@ struct AISettings: View {
             Section("내 프로필") {
                 TextField("내 이름", text: $username)
                 NavigationLink {
+                    AITrashView()
+                } label: {
+                    Label("휴지통 및 복구", systemImage: "trash")
+                    Spacer()
+                    Text("\(store.trash.count)").foregroundStyle(.secondary)
+                }
+                NavigationLink {
                     AIMemoryHome()
                 } label: {
                     HStack {
@@ -436,7 +443,7 @@ struct AISettings: View {
                     }
                 }
             } footer: {
-                Text("대화를 요청하면 이 방의 최근 메시지 최대 32개와 사진 최대 2장, 답할 AI의 프로필을 Google에 보냅니다. 장기기억을 켜면 프로필에 적은 기억과 관련 자동 기억도 최대 24개까지 포함됩니다. 검색은 채팅방마다 켜고 끌 수 있어요. API와 검색 사용료가 발생할 수 있습니다.")
+                Text("대화를 요청하면 이 방의 최근 메시지 최대 32개와 사진 최대 2장, 답할 AI의 프로필을 Google에 보냅니다. 장기기억을 켜면 프로필에 적은 기억과 관련 자동 기억도 최대 24개까지 포함됩니다. 장면을 넘긴 뒤 첫 요청에는 지난 장면을 요약하는 요청이 한 번 추가되고, ‘내 대답 추천’은 누를 때마다 한 번 요청해요. 검색은 채팅방마다 켜고 끌 수 있어요. API와 검색 사용료가 발생할 수 있습니다.")
             }
         }
         .navigationTitle("AI 설정")

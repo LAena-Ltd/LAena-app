@@ -12,6 +12,24 @@ private actor MockChat {
     }
 }
 
+/// 요약과 추천도 네트워크로 나가지 않게 한다. 요약이 없으면 기존처럼 새 장면만 전송한다.
+private let offline: AIChatStore.Assistant = { _, _ in throw AIChatFailure.quota }
+
+private actor MockAssistant {
+    var items: [AIAssist] = []
+    var recap: Result<String, AIChatFailure> = .success("도진과 토요일에 식당에서 만나기로 했다.")
+    var replies: Result<[String], AIChatFailure> = .success(["좋아", "같이 가자", "조금 천천히"])
+    func set(recap: Result<String, AIChatFailure>) { self.recap = recap }
+    func set(replies: Result<[String], AIChatFailure>) { self.replies = replies }
+    func answer(_ item: AIAssist) throws -> [String] {
+        items.append(item)
+        switch item {
+        case .recap: return [try recap.get()]
+        case .replies: return try replies.get()
+        }
+    }
+}
+
 @main
 struct AIChatTests {
     static func payload(_ text: String) throws -> Data {
@@ -29,7 +47,7 @@ struct AIChatTests {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let mock = MockChat()
-        let app = AIChatStore(directory: directory, readKey: { "mock" }, transport: { turn, _ in try await mock.reply(turn) })
+        let app = AIChatStore(directory: directory, readKey: { "mock" }, transport: { turn, _ in try await mock.reply(turn) }, assistant: offline)
         let group = app.archive.rooms[0]
         let people = app.members(group)
         var p = AIProfile(name: "별", handle: "별", persona: "차분하게", knowledge: "바다")
@@ -117,9 +135,12 @@ struct AIChatTests {
         reload.removeRoom(id)
         reload.removeRoom(solo.id)
         try reload.removeProfile(p)
+        precondition(FileManager.default.fileExists(atPath: avatar.path) && FileManager.default.fileExists(atPath: photo.path))
+        for item in reload.trash.reversed() { try reload.purgeTrash(item.id) }
         precondition(!FileManager.default.fileExists(atPath: avatar.path) && !FileManager.default.fileExists(atPath: photo.path))
         print("PASS 연속 전송 / 읽음·작성 중 / 수동 이어가기 / 취소·실패 / 재실행·사진 삭제")
         try await membership()
+        try await trashRecovery()
         try await romance()
         try storyActions()
         try groupStory()
@@ -127,11 +148,16 @@ struct AIChatTests {
         try await storyFeatures()
         try await storyTimeHistoryAndAffinity()
         try await storyClock()
+        try await storyDays()
+        try storyCalendar()
         try await contactRules()
         try await freeChat()
         try builtInManagement()
         try await longTermMemory()
         try importedMemories()
+        async let recap: Void = storyRecap()
+        async let ideas: Void = replyIdeas()
+        _ = try await (recap, ideas)
     }
 
     @MainActor
@@ -139,7 +165,7 @@ struct AIChatTests {
         let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }
         let mock = MockChat()
-        let store = AIChatStore(directory: base, readKey: { "test" }, transport: { turn, _ in try await mock.reply(turn) })
+        let store = AIChatStore(directory: base, readKey: { "test" }, transport: { turn, _ in try await mock.reply(turn) }, assistant: offline)
         let a = store.profiles[0], b = store.profiles[1], c = store.profiles[2]
         let id = try store.freeChat(with: a.id, romance: false)
         var draft = store.room(id)!
@@ -204,7 +230,7 @@ struct AIChatTests {
         let bytes = try JSONEncoder().encode(old)
         precondition(!String(decoding: bytes, as: UTF8.self).contains("romance"))
         try bytes.write(to: base.appending(path: "conversations.json"))
-        let app = AIChatStore(directory: base, readKey: { "test" }, transport: { turn, _ in try await mock.reply(turn) })
+        let app = AIChatStore(directory: base, readKey: { "test" }, transport: { turn, _ in try await mock.reply(turn) }, assistant: offline)
         precondition(app.room(oldRoom.id)?.romance == nil && app.room(oldRoom.id)?.messages.first?.text == "기존 기록")
         var settings = story.settings
         settings.role = "여행 작가"
@@ -399,7 +425,7 @@ struct AIChatTests {
         let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }
         let mock = MockChat()
-        let store = AIChatStore(directory: base, readKey: { "mock" }, transport: { turn, _ in try await mock.reply(turn) })
+        let store = AIChatStore(directory: base, readKey: { "mock" }, transport: { turn, _ in try await mock.reply(turn) }, assistant: offline)
         let first = store.profiles[0], second = store.profiles[1]
         let extra = try store.addCharacter(AICharacter.all.first { $0.id == "kana" }!)
         let options = AIRomance(level: .kiss, relationship: "오래된 연인", scene: "비 오는 역", role: "여행자")
@@ -410,7 +436,7 @@ struct AIChatTests {
         let id = draft.id
         try store.storeRoom(draft)
         precondition(store.send("나는 장미차를 좋아해", photo: nil, to: id))
-        try await Task.sleep(for: .milliseconds(1150))
+        try await settle(store, id)
         let origin = store.room(id)!
         precondition(origin.messages.count == 3 && store.memory.items.count == 1)
         draft.members.append(extra.id)
@@ -423,10 +449,10 @@ struct AIChatTests {
         precondition(point.count == 3 && store.playMode(group) == .roleplay && group.romance?.level == .glance)
         precondition(group.lastContent?.chapter == .transition && store.memory.items[0].retired)
         precondition(store.send("보라색 모자를 좋아해", photo: nil, to: id))
-        try await Task.sleep(for: .milliseconds(1150))
+        try await settle(store, id)
         let current = store.room(id)!
         precondition(store.memory.items.count == 3 && current.messages.count == 7)
-        let reload = AIChatStore(directory: base, readKey: { "mock" }, transport: { turn, _ in try await mock.reply(turn) })
+        let reload = AIChatStore(directory: base, readKey: { "mock" }, transport: { turn, _ in try await mock.reply(turn) }, assistant: offline)
         precondition(reload.send("취소", photo: nil, to: id))
         try reload.restoreStory(id, before: point.id)
         let restored = reload.room(id)!
@@ -452,6 +478,10 @@ struct AIChatTests {
         persisted.removeRoom(copy.id)
         precondition(FileManager.default.fileExists(atPath: file.path))
         persisted.removeRoom(id)
+        precondition(FileManager.default.fileExists(atPath: file.path))
+        try persisted.purgeTrash(persisted.trash[0].id)
+        precondition(FileManager.default.fileExists(atPath: file.path))
+        try persisted.purgeTrash(persisted.trash[0].id)
         precondition(!FileManager.default.fileExists(atPath: file.path))
 
         var legacy = current
@@ -489,7 +519,7 @@ struct AIChatTests {
                 ? #"[{"speaker":"haru","text":"강으로 갈래?","action":"지도를 접는다.","state":{"place":"강변","items":"지도","target":"luka","feeling":"경쟁","reason":"먼저 도착하겠다고 했다.","delta":-20},"kind":"event","memory":"하루가 강에 가자고 함"}]"#
                 : #"[{"speaker":"haru","text":"기차 탈까?","action":"표를 꺼낸다.","state":{"time":"저녁","place":"기차역","clothing":"회색 코트","items":"승차권","pose":"플랫폼에 서 있다","target":"luka","feeling":"신뢰","reason":"루카가 길을 찾았다.","delta":8},"kind":"event","memory":"하루가 기차를 타자고 함"}]"#
             return try AIGemini.parse(payload(lines), status: 200, turn: turn)
-        }
+        } assistant: { try await offline($0, $1) }
         var a = app.profiles[0]
         let b = app.profiles[1]
         a.replyLength = .long
@@ -569,7 +599,7 @@ struct AIChatTests {
             let note = AIMemoryNote(kind: .relationship, text: alternate ? "점점 조심스러워진다" : "진심을 털어놓아 믿음이 생겼다", affinity: alternate ? -1 : 3)
             return AIResponse(replies: [AIReply(profile: turn.speakers[0], text: alternate ? "생각할 시간을 줘." : "마음이 놓여.", note: note,
                                                 change: AIWorldChange(place: "부둣가"))])
-        }
+        } assistant: { try await offline($0, $1) }
         let a = app.profiles[0], b = app.profiles[1]
         let id = try app.freeChat(with: a.id, romance: true)
         func request(_ turn: AITurn) throws -> String {
@@ -672,7 +702,7 @@ struct AIChatTests {
             let first = #"[{"speaker":"haru","text":"응!","action":"고개를 든다.","state":{"time":"오후 8시 30분","place":"카페"}},{"speaker":"luka","text":"나도!","action":"웃는다.","state":{"time":"저녁 9시"}}]"#
             let alt = #"[{"speaker":"luka","text":"맞아.","action":"끄덕인다.","state":{"time":"밤 11시"}}]"#
             return try AIGemini.parse(payload(turn.alternativeTo == nil ? first : alt), status: 200, turn: turn)
-        }
+        } assistant: { try await offline($0, $1) }
         let start = "오후 8시"
         for text in ["안녕", "지금 몇 시야?", "30분 뒤에 만나자", "30분 뒤?", "다음 날 아침에 갈래?", "(시계를 본다)", "(한 시간 뒤에 열릴 공연을 떠올린다)", "30분이 지났다고?", "오후 9시까지 기다려"] {
             precondition(AIStoryClock.cue(in: text, from: start) == nil, text)
@@ -717,11 +747,164 @@ struct AIChatTests {
     }
 
     @MainActor
+    private static func storyDays() async throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let app = AIChatStore(directory: path, readKey: { "mock" }) { turn, _ in
+            let firstDay = turn.world.day == 1
+            let note = firstDay ? AIMemoryNote(kind: .promise, text: "내일 도서관에서 만나기로 했다.") : nil
+            let change = firstDay ? AIWorldChange(place: "식당", items: "뜨거운 찻잔", pose: "차를 따르는 중") : nil
+            let text = firstDay ? "차 더 마실래?" : (turn.alternativeTo == nil ? "잘 잤어?" : "좋은 아침!")
+            return AIResponse(replies: [AIReply(profile: turn.speakers[0], text: text, note: note, change: change)])
+        } assistant: { try await offline($0, $1) }
+        let person = app.profiles[0], other = app.profiles[1]
+        let room = AIRoom(members: [person.id], search: false, romance: AIRomance(scene: "오후 8시, 찻집에서 만났다."))
+        try app.storeRoom(room)
+        let id = room.id
+        for line in ["하루가 지났다고?", "다음 날 아침에 갈까?", "내일 보자", "이틀 뒤에 만나", "(어제 일을 떠올린다)"] {
+            precondition(AIStoryClock.move(in: line, from: "오후 8시") == nil, line)
+        }
+        for (line, days) in [("하루가 지났다.", 1), ("(다음날 아침이 밝았다)", 1), ("(하룻밤이 지나고, 창문을 연다)", 1), ("(이틀 뒤 오전 9시)", 2),
+                             ("사흘 후", 3), ("일주일 뒤", 7), ("(10일 후)", 10), ("(48시간 뒤)", 2)] {
+            precondition(AIStoryClock.move(in: line, from: "오후 8시")?.days == days, line)
+        }
+        var midnight = AIWorld(time: "23:58", place: "집")
+        midnight.moveClock(AIStoryClock.advance(midnight.time, by: 5))
+        precondition(midnight.storyStamp == "2일차 · 00:03" && midnight.place == "집")
+        midnight.moveClock(AIStoryClock.advance(midnight.time, by: 5))
+        precondition(midnight.storyStamp == "2일차 · 00:08")
+        precondition(app.send("내일 도서관에서 만나자", photo: nil, to: id))
+        try await settle(app, id)
+        let evening = app.room(id)!
+        precondition(evening.state.day == 1 && evening.state.actors[person.id]?.items == "뜨거운 찻잔")
+        let saved = try app.savePoint(in: id, name: "첫날")
+        precondition(app.send("(다음 날 아침) 안녕", photo: nil, to: id))
+        try await settle(app, id)
+        let morning = app.room(id)!
+        precondition(morning.state.storyStamp == "2일차 · 아침")
+        precondition(morning.state.actors.isEmpty && morning.state.place.isEmpty)
+        let turn = app.makeTurn(morning, forced: person.id)
+        precondition(turn.timeline.current.map(\.text) == ["(다음 날 아침) 안녕", "잘 잤어?"])
+        precondition(turn.timeline.past.last?["when"] == "어제 · 1일차 · 오후 8시")
+        precondition(turn.memory.recalls[person.id]?.facts.first?.when == "어제 · 1일차 · 오후 8시")
+        let request = try AIGemini.makeRequest(turn, key: "mock")
+        let envelope = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+        let contents = envelope["contents"] as! [[String: Any]]
+        let modelTurns = contents.filter { $0["role"] as? String == "model" }
+        let modelText = String(decoding: try JSONSerialization.data(withJSONObject: modelTurns), as: UTF8.self)
+        let raw = try body(request)
+        precondition(raw.contains("차 더 마실래?") && !modelText.contains("차 더 마실래?"))
+        precondition(modelText.contains("잘 잤어?") && !raw.contains("뜨거운 찻잔") && !raw.contains("찻집"))
+        let ideas = try AIAssist.replies(turn, avoiding: []).content()
+        precondition(ideas.contains("어제 · 1일차") && ideas.contains("오늘 2일차 · 아침"))
+        precondition(morning.history(profiles: app.profiles, memories: app.memory.items)
+            .contains { $0.changes.contains { $0.label == "극중 날짜" && $0.after == "2일차" } })
+        app.reroll(id)
+        try await settle(app, id)
+        precondition(app.room(id)?.state.day == 2 && app.room(id)?.lastContent?.text == "좋은 아침!")
+        try app.selectAnswer(0, in: id)
+        precondition(app.send("(다음 날 아침) 좋은 아침", photo: nil, to: id))
+        try await settle(app, id)
+        let third = app.room(id)!
+        precondition(third.state.day == 3 && third.previousStoryMoment?.day == 2)
+        let older = app.makeTurn(third, forced: person.id)
+        precondition(older.memory.recalls[person.id]?.facts.first?.when == "이틀 전 · 1일차 · 오후 8시")
+        let branch = try app.loadPoint(saved, from: id)
+        precondition(app.room(branch)?.state.day == 1)
+        var manual = app.room(branch)!.state
+        manual.time = "다음 날 오전 8시"
+        try app.editWorld(manual, roomID: branch)
+        manual = app.room(branch)!.state
+        manual.advanceMinutes(5)
+        try app.editWorld(manual, roomID: branch)
+        precondition(app.room(branch)?.state.storyStamp == "2일차 · 오전 8시 5분")
+        manual.copyClock(from: evening.state)
+        try app.editWorld(manual, roomID: branch)
+        app.nextScene(id, description: "일주일 뒤, 역에서 만났다.")
+        let restart = AIChatStore(directory: path, readKey: { nil })
+        precondition(restart.room(branch)?.state.day == 1)
+        let later = restart.room(id)!
+        precondition(later.state.day == 10 && later.state.localTime.isEmpty)
+        let source = later.recapSource(memory: restart.memory, mode: .romance, user: "나", model: "test")!
+        let recap = try AIAssist.recap(source).content()
+        precondition(recap.contains("1일차 · 오후 8시") && recap.contains("3일차 · 아침"))
+        precondition(restart.makeTurn(later).recapThrough == "7일 전 · 3일차 · 아침")
+
+        var old = third
+        old.world?.storyDay = nil
+        for i in old.messages.indices { old.messages[i].worldAfter?.storyDay = nil }
+        old.recoverStoryDays()
+        old.recoverStoryDays()
+        precondition(old.state.day == 3 && old.messages[2].worldAfter?.day == 2)
+        old.members.append(other.id)
+        old.messages[0].photo = UUID()
+        let group = app.makeTurn(old)
+        let groupText = try body(AIGemini.makeRequest(group, key: "mock"))
+        precondition(groupText.contains("과거 첨부 생략") && groupText.contains("이틀 전 · 1일차"))
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
+        let chat = AIRoom(members: old.members, messages: [
+            AIMessage(date: yesterday, author: person.id, name: person.name, text: "내일 봐"),
+            AIMessage(name: "나", text: "잘 잤어?")
+        ])
+        let online = app.makeTurn(chat)
+        precondition(online.timeline.past.first?["when"]?.hasPrefix("어제") == true && online.timeline.current.count == 1)
+        print("PASS 극중 일차·자정 / 어제와 이틀 전 기억 / 과거 사진·행동 분리 / 추천·요약·리롤·분기·구버전·온라인")
+    }
+
+    @MainActor
+    private static func storyCalendar() throws {
+        let base = "2024년 2월 28일 수요일 오후 10:10"
+        let late = "2024년 2월 28일 수요일 오후 11:40"
+        let tomorrow = "2024년 2월 29일 목요일 오전 9:00"
+        precondition(AIStoryClock.advancing(base, by: 90) == late)
+        precondition(AIStoryClock.cue(in: "(다음 날 오전 9:00)", from: late) == tomorrow)
+        precondition(AIStoryClock.cue(in: "(오후 11:40)", from: base) == late)
+        precondition(AIStoryClock.cue(in: "2024년 2월 29일에 보자", from: late) == nil)
+        precondition(AIStoryClock.Stamp("2025년 2월 29일") == nil)
+        precondition(AIStoryClock.arrival(in: "(내일 도서관에 도착하면 전화해)") == nil)
+        var clock = AIWorld(time: "2024-12-31 23:58", place: "역")
+        clock.advanceMinutes(5)
+        precondition(clock.storyStamp == "2일차 · 2025년 1월 1일 수요일 00:03" && clock.place == "역")
+        clock.nextDay()
+        precondition(clock.storyStamp == "3일차 · 2025년 1월 2일 목요일" && clock.place.isEmpty)
+        let profile = AIProfile(name: "봄", handle: "spring")
+        let evening = AIWorld(time: base + " · 90분 뒤", place: "주방",
+                              actors: [profile.id: AIActorState(items: "거품기", pose: "반죽 중")])
+        var morning = evening
+        morning.time = "2024년 2월 29일 수요일 오전 9:00 ·  다음날"
+        morning.place = "시립 도서관"
+        var wrong = morning
+        wrong.place = "시립 도서관과 주방"
+        let first = AIMessage(author: profile.id, name: profile.name, text: "(반죽을 젓는다.)\n내일 책을 가져갈게.", worldAfter: evening)
+        let arrived = AIMessage(name: "나", text: "(도서관에 도착한다) 안녕", worldAfter: morning)
+        let bad = AIMessage(author: profile.id, name: profile.name, text: "(거품기를 든다.)\n다 됐어!", worldAfter: wrong)
+        var room = AIRoom(members: [profile.id], messages: [first, arrived, bad], romance: AIRomance(), world: wrong,
+                          choices: AIAnswerChoices(messageID: bad.id, before: morning, unread: [arrived.id],
+                                                   versions: [.init(text: bad.text, world: wrong, memories: [])]),
+                          historyEdits: [.init(count: 1, world: evening), .init(count: 1, world: morning)])
+        room.recoverStoryDays()
+        room.recoverStoryDays()
+        precondition(room.state.time == tomorrow && room.state.day == 2 && room.state.place == "시립 도서관")
+        precondition(room.state.actors.isEmpty && room.choices?.before == room.state)
+        precondition(room.messages.last?.text == bad.text && room.messages.last?.outOfScene == true)
+        let turn = AITurn(room: room, members: [profile], user: "나", model: "mock", directory: .temporaryDirectory,
+                          continuing: false)
+        precondition(turn.timeline.current.map(\.id) == [arrived.id])
+        let wire = try body(AIGemini.makeRequest(turn, key: "fake"))
+        precondition(wire.contains("내일 책을 가져갈게") && wire.contains("어제 · 1일차") && wire.contains(tomorrow))
+        precondition(!wire.contains("거품기") && !wire.contains("반죽을") && !wire.contains("주방"))
+        var state = room.state
+        state.apply(.init(place: "주방"), by: profile.id, turn: turn)
+        precondition(state.place == "시립 도서관")
+        print("PASS 달력·윤년·연도 전환 / 누적 분 / 과거 장면 분리 / 구버전 수동 편집 및 재생성")
+    }
+
+    @MainActor
     private static func contactRules() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let mock = MockChat()
-        let app = AIChatStore(directory: folder, readKey: { "mock" }, transport: { turn, _ in try await mock.reply(turn) })
+        let app = AIChatStore(directory: folder, readKey: { "mock" }, transport: { turn, _ in try await mock.reply(turn) }, assistant: offline)
         let now = Calendar.current.startOfDay(for: Date()).addingTimeInterval(86400 + 12 * 3600)
         let person = app.profiles.first!
         let messages = [AIMessage(name: "나", text: "잘 지내?", read: true),
@@ -738,7 +921,7 @@ struct AIChatTests {
         precondition(calls.count == 1 && calls.first?.proactive == true && calls.first?.speakers.count == 1)
         let text = String(decoding: try AIGemini.makeRequest(calls[0], key: "mock").httpBody!, as: UTF8.self)
         precondition(text.contains("먼저 연락해") && app.room(r.id)?.messages.last?.proactive == true)
-        let again = AIChatStore(directory: folder, readKey: { "fake" }, transport: { turn, _ in try await mock.reply(turn) })
+        let again = AIChatStore(directory: folder, readKey: { "fake" }, transport: { turn, _ in try await mock.reply(turn) }, assistant: offline)
         precondition(again.checkContact(now: now.addingTimeInterval(600)) == nil)
         for index in 1...3 {
             let next = AIRoom(members: [person.id], messages: messages, contact: .quick)
@@ -755,7 +938,7 @@ struct AIChatTests {
         let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }
         let mock = MockChat()
-        let store = AIChatStore(directory: base, readKey: { "test" }, transport: { turn, _ in try await mock.reply(turn) })
+        let store = AIChatStore(directory: base, readKey: { "test" }, transport: { turn, _ in try await mock.reply(turn) }, assistant: offline)
         let own = AIProfile(name: "내 친구", handle: "memcho", persona: "느긋하게", voice: "마실 거부터 고르자", nickname: "팀장님")
         try store.storeProfile(own, photo: nil)
         let ordinary = try store.freeChat(with: own.id, romance: false)
@@ -896,6 +1079,9 @@ struct AIChatTests {
         try loaded.setEnabled(true, keys: [key])
         let final = AIChatStore(directory: base, readKey: { nil })
         precondition(final.archive.profiles.allSatisfy { $0.id != builtIn.id } && !final.archive.enabled(key))
+        precondition(final.trash.count == 1 && final.recoverableDefaults.isEmpty)
+        precondition(FileManager.default.fileExists(atPath: avatar.path) && FileManager.default.fileExists(atPath: photo.path))
+        try final.purgeTrash(final.trash[0].id)
         precondition(!FileManager.default.fileExists(atPath: avatar.path) && !FileManager.default.fileExists(atPath: photo.path))
         precondition(final.room(group.id)?.messages.count == 2 && final.room(group.id)?.members == [mine.id])
         precondition(final.room(group.id)?.messages.last?.text == "\(builtIn.name) (\(builtIn.mention))님이 나갔습니다.")
@@ -907,7 +1093,74 @@ struct AIChatTests {
         let keys = Set(final.archive.profiles.compactMap(\.builtInKey))
         try final.setEnabled(false, keys: keys)
         precondition(final.profiles.map(\.id) == [mine.id])
+        try final.resetDefault(key)
+        let fresh = try final.addCharacter(item)
+        precondition(fresh.id != builtIn.id && fresh.avatar == nil && fresh.handle != mine.handle)
+        precondition(final.room(direct) == nil && final.archive.enabled(key))
         print("PASS 기본 AI 끄기·복구·영구 삭제 / 중복 계정 분리 / 단체방 보존 / 사진 삭제 / 재실행")
+    }
+
+    @MainActor
+    private static func trashRecovery() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let app = AIChatStore(directory: base, readKey: { "mock" }) { turn, _ in
+            AIResponse(replies: [.init(profile: turn.speakers[0], text: "알겠어",
+                                      note: .init(kind: .relationship, text: "마음을 털어놓았다", affinity: 3))])
+        } assistant: { try await offline($0, $1) }
+        let p = AIProfile(name: "가을", handle: "fall", persona: "과묵하다")
+        try app.storeProfile(p, photo: Data([3]))
+        let account = app.profile(p.id)!
+        let friend = app.profiles.last!
+        let group = AIRoom(members: [p.id, friend.id])
+        try app.storeRoom(group)
+        let room = try app.freeChat(with: p.id, romance: true)
+        let another = try app.freeChat(with: p.id, romance: false)
+        precondition(app.send("(다음 날 아침) 이야기하자", photo: nil, to: room))
+        try await settle(app, room)
+        let note = app.memory.items.first!.id
+        let point = try app.savePoint(in: room, name: "아침")
+        try app.setMemory(false, for: p.id)
+        precondition(app.send("사진", photo: Data([9]), to: another))
+        let photo = AITurn.file(app.room(another)!.lastContent!.photo!, at: base)
+        try app.removeProfile(p)
+        precondition(app.trash.count == 1 && app.trash[0].rooms.count == 2 && app.typing[another] == nil)
+        precondition(app.room(room) == nil && app.profile(p.id) == nil && app.memory.items.isEmpty)
+        precondition(app.room(group.id)?.members == [friend.id] && app.room(group.id)?.messages.last?.membership == .left)
+        precondition(FileManager.default.fileExists(atPath: photo.path))
+        let sameName = AIProfile(name: p.name, handle: p.handle)
+        try app.storeProfile(sameName, photo: nil)
+        let loaded = AIChatStore(directory: base, readKey: { nil })
+        let item = loaded.trash[0]
+        try loaded.restoreTrash(item.id)
+        try loaded.restoreTrash(item.id)
+        precondition(loaded.trash.isEmpty && loaded.profile(p.id)?.avatar == account.avatar)
+        precondition(loaded.profile(p.id)?.handle == "fall_2" && loaded.profile(sameName.id)?.handle == "fall")
+        precondition(loaded.profile(p.id)?.persona == p.persona && loaded.memory.paused.contains(p.id))
+        precondition(loaded.room(room)?.state.day == 2 && loaded.room(room)?.saves?.first?.id == point)
+        precondition(loaded.memory.items.map(\.id) == [note] && loaded.memory.affinity(for: p.id, rooms: loaded.archive.rooms) == 53)
+        precondition(loaded.room(group.id)?.messages.last?.membership == .invited && loaded.room(group.id)?.members.contains(p.id) == true)
+        loaded.removeRoom(room)
+        let hidden = loaded.trash[0].id
+        precondition(loaded.memory.items.isEmpty && loaded.room(room) == nil)
+        try loaded.removeProfile(loaded.profile(p.id)!)
+        let removed = loaded.trash[0].id
+        do { try loaded.restoreTrash(hidden); fatalError() } catch is AIChatStore.ValidationError {}
+        do { try loaded.purgeTrash(removed); fatalError() } catch is AIChatStore.ValidationError {}
+        try loaded.restoreTrash(removed)
+        precondition(loaded.memory.items.isEmpty)
+        try loaded.restoreTrash(hidden)
+        precondition(loaded.room(room)?.saves?.count == 1 && loaded.memory.items.map(\.id) == [note])
+        loaded.removeRoom(room)
+        try loaded.deleteMemory(for: p.id)
+        try loaded.restoreTrash(loaded.trash[0].id)
+        precondition(loaded.memory.items.isEmpty && loaded.room(room)?.choices == nil)
+        let builtIn = try loaded.addCharacter(AICharacter.all[0])
+        let key = builtIn.builtInKey!
+        try loaded.deleteBuiltIn(key)
+        try loaded.restoreTrash(loaded.trash[0].id)
+        precondition(loaded.archive.enabled(key) && loaded.profile(builtIn.id)?.name == builtIn.name)
+        print("PASS 계정·채팅방 복구 / 중복 이름 / 재실행·단체방 / 첨부·호감도·저장본 / 별도 삭제한 기억 제외")
     }
 
     @MainActor
@@ -924,7 +1177,7 @@ struct AIChatTests {
             let reply = try AIGemini.parse(payload(lines), status: 200, turn: turn)
             precondition(reply.replies.count == 1 && !reply.replies[0].text.contains("memory"))
             return reply
-        }
+        } assistant: { try await offline($0, $1) }
         var a = store.profiles[0]
         let b = store.profiles[1]
         let c = store.profiles[2]
@@ -990,6 +1243,262 @@ struct AIChatTests {
         let cleared = AIChatStore(directory: base, readKey: { nil })
         precondition(cleared.memory.items.isEmpty && cleared.room(privateID)?.messages.count == 2)
         print("PASS 장기기억 기본 켜짐 / 단체에서 개인으로 회상 / 타인·동명 계정 격리 / 호감·수정·삭제·방별 중단")
+    }
+
+    @MainActor
+    private static func settle(_ store: AIChatStore, _ id: UUID) async throws {
+        for _ in 0..<200 {
+            try await Task.sleep(for: .milliseconds(25))
+            if store.typing[id] == nil && store.ideas[id]?.loading != true { return }
+        }
+        fatalError("응답이 끝나지 않았습니다.")
+    }
+
+    private static func body(_ request: URLRequest) throws -> String {
+        // JSONSerialization은 슬래시를 이스케이프하므로 원문과 비교할 수 있게 되돌린다.
+        String(decoding: request.httpBody!, as: UTF8.self).replacingOccurrences(of: "\\/", with: "/")
+    }
+
+    @MainActor
+    private static func storyRecap() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let mock = MockChat()
+        let helper = MockAssistant()
+        let store = AIChatStore(directory: base, readKey: { "mock" }, transport: { turn, _ in try await mock.reply(turn) },
+                                assistant: { item, _ in try await helper.answer(item) })
+        let p = store.profiles[0]
+        let other = store.profiles[1]
+        var room = AIRoom(members: [p.id], search: false, romance: AIRomance(relationship: "오랜 친구", scene: "비 오는 역"))
+        room.world = AIWorld(time: "오후 7시", place: "역 대합실")
+        try store.storeRoom(room)
+        func say(_ text: String) async throws -> AITurn {
+            precondition(store.send(text, photo: nil, to: room.id))
+            try await settle(store, room.id)
+            return await mock.turns.last!
+        }
+        func sources() async -> [AIRecapSource] {
+            await helper.items.compactMap { if case .recap(let value) = $0 { value } else { nil } }
+        }
+        let first = try await say("토요일에 식당에서 만나기로 했어")
+        var all = await sources()
+        precondition(first.recap == nil && all.isEmpty)
+
+        // 장면을 넘긴 뒤 첫 요청에서 한 번만 요약하고 다음부터는 저장한 글을 쓴다.
+        store.nextScene(room.id, description: "다음 날 아침, 창가에 햇빛이 비친다.")
+        all = await sources()
+        precondition(all.isEmpty)
+        let second = try await say("잘 잤어?")
+        all = await sources()
+        precondition(all.count == 1 && all[0].messages.map(\.text) == ["토요일에 식당에서 만나기로 했어", "좋아!"])
+        precondition(all[0].previous.isEmpty && all[0].scene == "비 오는 역" && all[0].place == "역 대합실" && all[0].time == "오후 7시")
+        precondition(all[0].notes.contains { $0.contains("만나기로") })
+        precondition(second.recap?.text == "도진과 토요일에 식당에서 만나기로 했다." && second.recap?.members == [p.id])
+        let request = try body(AIGemini.makeRequest(second, key: "mock"))
+        precondition(request.contains("지난 이야기 요약") && request.contains("도진과 토요일") && !request.contains(#"\"knownOnlyTo\""#))
+        precondition(second.messages.first?.chapter == .transition && !second.messages.contains { $0.text.contains("식당") })
+        let summary = try body(AIGemini.assistRequest(.recap(all[0]), key: "mock"))
+        precondition(summary.contains("역 대합실") && summary.contains("오랜 친구") && !summary.contains("responseJsonSchema"))
+        _ = try await say("아침 먹자")
+        all = await sources()
+        precondition(all.count == 1)
+        store.reroll(room.id)
+        try await settle(store, room.id)
+        let rolled = await mock.turns.last!
+        precondition(rolled.alternativeTo != nil && rolled.recap == second.recap)
+
+        // 다음 장면의 요약에는 이전 요약과 새 장면만 들어간다.
+        await helper.set(recap: .success("둘은 아침을 함께 먹었다."))
+        store.nextScene(room.id, description: "일주일 뒤, 기다리던 연락이 온다.")
+        let third = try await say("오랜만이야")
+        all = await sources()
+        precondition(all.count == 2 && all[1].previous.contains("도진과 토요일") && all[1].scene.isEmpty)
+        precondition(all[1].messages.first?.text == "잘 잤어?" && third.recap?.text == "둘은 아침을 함께 먹었다.")
+
+        // 장면을 연달아 넘겨도 아직 정리하지 않은 앞 장면을 빠뜨리지 않는다.
+        store.nextScene(room.id, description: "잠시 뒤, 다시 둘러앉은 자리.")
+        store.nextScene(room.id, description: "다음 날")
+        store.resume(room.id)
+        try await settle(store, room.id)
+        all = await sources()
+        let resumed = await mock.turns.last!
+        precondition(all.count == 3 && all[2].messages.first?.text == "오랜만이야")
+        precondition(all[2].previous.contains("아침") && resumed.recap?.text.contains("아침") == true)
+        store.nextScene(room.id, description: "다음 날")
+        store.nextScene(room.id, description: "다음 날")
+        store.resume(room.id)
+        try await settle(store, room.id)
+        // 마지막 장면에는 AI의 첫마디만 있었고, 그 한 장면만 새로 정리한다.
+        all = await sources()
+        precondition(all.count == 4 && all[3].messages.map(\.text) == ["좋아!"] && all[3].previous.contains("아침"))
+
+        // 거절된 말은 요약에도 보내지 않는다. 요약까지 거절되면 아는 내용으로 이어 가고 다시 요청하지 않는다.
+        let before = all.count
+        _ = try await say("내 취미는 별자리 관측이야")
+        precondition(store.send("거부", photo: nil, to: room.id))
+        try await settle(store, room.id)
+        precondition(store.room(room.id)!.messages.last?.chapter == .unavailable)
+        await helper.set(recap: .failure(.rejected))
+        let refused = try await say("다시 얘기하자")
+        all = await sources()
+        precondition(all.count == before + 1 && !all.last!.messages.contains { $0.text == "거부" })
+        precondition(refused.recap?.text.contains("별자리") == true)
+        _ = try await say("응")
+        all = await sources()
+        precondition(all.count == before + 1)
+
+        // 연결 문제는 답장을 막지 않고 다음 요청에서 다시 요약한다.
+        store.nextScene(room.id, description: "사흘 뒤")
+        await helper.set(recap: .failure(.quota))
+        let partial = try await say("안녕")
+        precondition(partial.recap?.text.contains("별자리") == true && store.room(room.id)!.messages.last?.author == p.id)
+        await helper.set(recap: .success("별자리를 함께 보기로 했다."))
+        let retried = try await say("하늘 맑다")
+        precondition(retried.recap?.text == "별자리를 함께 보기로 했다.")
+
+        // 32개를 넘겨 장면 표시가 밀려나도 요약은 남고, 저장 후 다시 열어도 같다.
+        let reopened = AIChatStore(directory: base, readKey: { nil })
+        var long = reopened.room(room.id)!
+        for i in 0..<41 { long.messages.append(AIMessage(author: i % 2 == 0 ? nil : p.id, name: "대화", text: "메시지 \(i)")) }
+        let later = reopened.makeTurn(long)
+        precondition(later.messages.count == 32 && later.messages.allSatisfy { $0.chapter == nil } && later.recap == retried.recap)
+        let laterBody = try body(AIGemini.makeRequest(later, key: "mock"))
+        precondition(laterBody.contains("별자리를 함께 보기로"))
+
+        // 나중에 합류한 인물에게는 누가 아는 이야기인지 구분한다.
+        var invited = store.room(room.id)!
+        invited.members.append(other.id)
+        try store.storeRoom(invited)
+        let group = store.makeTurn(store.room(room.id)!)
+        let groupBody = try body(AIGemini.makeRequest(group, key: "mock"))
+        precondition(group.recap != nil && groupBody.contains(#"\"knownOnlyTo\""#) && groupBody.contains(p.mention))
+
+        // 미성년 인물이 합류하면 요약을 만들거나 보내지 않는다.
+        let minor = try store.addCharacter(AICharacter.all.first { $0.id == "tanya" }!)
+        var mixed = store.room(room.id)!
+        mixed.members.append(minor.id)
+        try store.storeRoom(mixed)
+        let count = await sources().count
+        let safe = try await say("모두 안녕")
+        all = await sources()
+        precondition(safe.playMode == .roleplay && safe.afterCut && safe.recap == nil && all.count == count)
+        let safeBody = try body(AIGemini.makeRequest(safe, key: "mock"))
+        precondition(!safeBody.contains("별자리"))
+        // 로맨스를 끈 뒤 초대해 전환 표시가 없는 방에서도 마찬가지다.
+        for made in [true, false] {
+            var plain = AIRoom(members: [p.id], messages: [
+                AIMessage(name: "나", text: "둘만의 장면", read: true),
+                AIMessage(name: "장면 전환", text: "다음 날", chapter: .transition,
+                          recap: made ? AIRecap(text: "둘만의 요약", members: [p.id]) : nil)])
+            try store.storeRoom(plain)
+            plain.members.append(minor.id)
+            try store.storeRoom(plain)
+            let saved = store.room(plain.id)!
+            precondition(store.makeTurn(saved).recap == nil)
+            precondition(saved.recapSource(memory: store.memory, mode: .roleplay, user: "나", model: "test") == nil)
+        }
+        print("PASS 장면 전환 뒤 지난 이야기 / 요약 누적·재사용·재실행 / 거절·한도 대비 / 합류 시점 구분 / 미성년 합류 시 차단")
+    }
+
+    @MainActor
+    private static func replyIdeas() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let mock = MockChat()
+        let helper = MockAssistant()
+        let store = AIChatStore(directory: base, readKey: { "mock" }, transport: { turn, _ in try await mock.reply(turn) },
+                                assistant: { item, _ in try await helper.answer(item) })
+        let a = store.profiles[0], b = store.profiles[1]
+        let minor = try store.addCharacter(AICharacter.all.first { $0.id == "tanya" }!)
+        func reply(_ text: String, by p: AIProfile) -> AIMessage { AIMessage(author: p.id, name: p.name, text: text) }
+        func asked() async -> (turn: AITurn, avoiding: [String])? {
+            for item in await helper.items.reversed() { if case .replies(let turn, let shown) = item { return (turn, shown) } }
+            return nil
+        }
+        let mine = AIMessage(name: "나", text: "오늘 뭐 했어요?", read: true)
+        let romance = AIRomance(level: .kiss, relationship: "썸 타는 사이", role: "사진작가", boundaries: "반말은 나중에")
+        let plain = AIRoom(members: [a.id], messages: [mine, reply("산책!", by: a)])
+        let story = AIRoom(members: [a.id], search: false, messages: [mine, reply("(우산을 편다.)\n같이 쓸래?", by: a)], romance: romance)
+        var online = romance
+        online.style = .chat
+        let chat = AIRoom(members: [a.id, b.id], search: false, messages: [mine, reply("다들 뭐 해?", by: b)], romance: online)
+        let scene = AIRoom(members: [a.id, b.id], search: false, messages: [mine, reply("(문을 연다.)\n들어와", by: b)], romance: romance)
+        let young = AIRoom(members: [minor.id], search: false, messages: [mine, reply("보고하십시오", by: minor)], romance: romance)
+        for room in [plain, story, chat, scene, young] {
+            try store.storeRoom(room)
+            let count = store.room(room.id)!.messages.count
+            precondition(store.canSuggest(store.room(room.id)!))
+            store.suggestReplies(room.id)
+            precondition(store.ideas[room.id]?.loading == true)
+            try await settle(store, room.id)
+            let now = store.room(room.id)!
+            precondition(store.ideas(for: now)?.lines == ["좋아", "같이 가자", "조금 천천히"] && now.messages.count == count)
+            let item = await asked()!
+            let request = try body(AIGemini.assistRequest(.replies(item.turn, avoiding: item.avoiding), key: "mock"))
+            precondition(request.contains("오늘 뭐 했어요?") && request.contains("\"minItems\":3") && request.contains("\"maxItems\":3"))
+            precondition(request.contains("\"action\"") == now.usesActions)
+            let adult = now.id == story.id || now.id == chat.id || now.id == scene.id
+            precondition(request.contains("친밀도 상한은 3/5") == adult && request.contains("미성년자로 보이는") == adult)
+            precondition(request.contains("비성적인") == (now.id == young.id))
+            precondition(request.contains("반말은 나중에") == (now.romance != nil) && request.contains("@계정") == now.isGroup)
+        }
+
+        // 다시 추천은 이미 본 후보를 피하고, 대화가 바뀌면 이전 추천을 치운다.
+        store.suggestReplies(story.id)
+        try await settle(store, story.id)
+        let again = await asked()!
+        precondition(again.avoiding == ["좋아", "같이 가자", "조금 천천히"])
+        store.suggestReplies(story.id)
+        precondition(store.send("좋아", photo: nil, to: story.id) && store.ideas[story.id] == nil)
+        precondition(!store.canSuggest(store.room(story.id)!))
+        try await settle(store, story.id)
+        precondition(store.ideas[story.id] == nil && store.canSuggest(store.room(story.id)!))
+        store.suggestReplies(story.id)
+        try await settle(store, story.id)
+        store.reroll(story.id)
+        precondition(store.ideas(for: store.room(story.id)!) == nil)
+        try await settle(store, story.id)
+        store.suggestReplies(story.id)
+        try await settle(store, story.id)
+        var changed = store.room(story.id)!
+        changed.romance?.level = .glance
+        try store.storeRoom(changed)
+        precondition(store.ideas[story.id] == nil)
+
+        // 거절되어도 장면을 넘기지 않고 대화를 그대로 둔다.
+        let count = store.room(story.id)!.messages.count
+        await helper.set(replies: .failure(.rejected))
+        store.suggestReplies(story.id)
+        try await settle(store, story.id)
+        precondition(store.ideas[story.id]?.failure?.contains("추천을 만들지 못했어요") == true)
+        precondition(store.room(story.id)!.messages.count == count && store.failures[story.id] == nil)
+        store.hideIdeas(story.id)
+        precondition(store.ideas[story.id] == nil)
+        // 새 장면에서도 지난 이야기를 참고해 첫마디를 추천한다.
+        await helper.set(replies: .success(["안녕", "잘 잤어?", "커피 마실래?"]))
+        store.nextScene(story.id, description: "다음 날")
+        store.suggestReplies(story.id)
+        try await settle(store, story.id)
+        let opening = await asked()!
+        precondition(opening.turn.recap != nil && store.room(story.id)!.messages.last?.recap == opening.turn.recap)
+        let asking = try AIAssist.replies(opening.turn, avoiding: []).content()
+        precondition(asking.contains("먼저 꺼낼 말"))
+        let empty = AIRoom(members: [a.id])
+        try store.storeRoom(empty)
+        precondition(!store.canSuggest(store.room(empty.id)!))
+
+        // 행동은 앱의 형식으로 합치고, 시계를 움직이는 지문과 부족한 응답은 쓰지 않는다.
+        let task = AIAssist.replies(opening.turn, avoiding: [])
+        let lines = try task.parse(#"[{"text":"좋아","action":"고개를 끄덕인다."},{"text":"가자","action":"밤"},{"text":" 천천히 ","action":""},{"text":"넷째"}]"#)
+        precondition(lines == ["(고개를 끄덕인다.)\n좋아", "가자", "천천히"])
+        for bad in [#"[{"text":"하나"},{"text":"하나"},{"text":"둘"}]"#, "추천 없음"] {
+            do { _ = try task.parse(bad); fatalError() } catch AIChatFailure.empty {}
+        }
+        let words = try AIAssist.replies(store.makeTurn(plain), avoiding: []).parse(#"[{"text":"a","action":"x"},{"text":"b"},{"text":"c"}]"#)
+        precondition(words == ["a", "b", "c"])
+        let reloaded = AIChatStore(directory: base, readKey: { nil })
+        precondition(reloaded.ideas.isEmpty)
+        print("PASS 내 대답 추천 3개 / 일반·로맨스·온라인·단체 스토리·역할극 / 다시 추천·취소·거절 / 행동 형식과 극중 시계 보호")
     }
 
     @MainActor

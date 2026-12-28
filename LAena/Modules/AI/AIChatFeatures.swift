@@ -43,6 +43,8 @@ struct AIBond: Codable, Sendable, Equatable {
 
 struct AIWorld: Codable, Sendable, Equatable {
     var time = ""
+    // 저장 당시의 극중 날짜. 예전 저장본은 첫날부터 사용자가 지정한 이동만 복원한다.
+    var storyDay: Int?
     var place = ""
     var actors: [UUID: AIActorState] = [:]
     var bonds: [AIBond] = []
@@ -77,7 +79,7 @@ struct AIWorld: Codable, Sendable, Equatable {
             return value == "없음" ? "" : value
         }
         if turn.usesActions {
-            if let value = cleaned(change.place) { place = value }
+            if let value = cleaned(change.place), !turn.hasExplicitArrival { place = value }
             var actor = actors[author] ?? AIActorState()
             if let value = cleaned(change.clothing) { actor.clothing = value }
             if let value = cleaned(change.items) { actor.items = value }
@@ -95,7 +97,7 @@ struct AIWorld: Codable, Sendable, Equatable {
 
     func prompt(for turn: AITurn) -> String {
         var data: [[String: String]] = []
-        if turn.usesStoryTime, !time.isEmpty { data.append(["time": time]) }
+        if turn.usesStoryTime { data.append(["time": storyStamp]) }
         if turn.usesActions {
             if !place.isEmpty { data.append(["place": place]) }
             for person in turn.members {
@@ -131,14 +133,15 @@ struct AIWorldChange: Decodable, Sendable {
 struct AIAnswerVersion: Codable, Sendable {
     let text: String
     var references: AIReferences?
-    let world: AIWorld
+    var world: AIWorld
     var memories: [AIMemory]
     var inherited: Set<UUID>?
+    var outOfScene: Bool?
 }
 
 struct AIAnswerChoices: Codable, Sendable {
     let messageID: UUID
-    let before: AIWorld
+    var before: AIWorld
     let unread: Set<UUID>
     var versions: [AIAnswerVersion]
     var selected = 0
