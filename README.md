@@ -126,7 +126,7 @@ Tools/build-check.sh
 Gemini 요청 구성, 발화자 제한, 취소, 재시도 및 저장을 Mac에서 오프라인으로 검사하려면 다음 명령을 실행합니다.
 
 ```bash
-xcrun swiftc -parse-as-library LAena/Modules/AI/{AIModels,AIChatFeatures,AIStoryClock,AIWorldHistory,AIMemory,AICharacters,AIRomance,AIAssist,AIGemini,AIChatStore}.swift Tests/AIChatTests.swift -o /tmp/laena-ai-tests
+xcrun swiftc -parse-as-library LAena/Modules/AI/{AIModels,AIChatFeatures,AIStoryLife,AIStoryClock,AIWorldHistory,AIMemory,AICharacters,AIRomance,AIAssist,AIGemini,AIChatStore}.swift Tests/AIChatTests.swift -o /tmp/laena-ai-tests
 /tmp/laena-ai-tests
 ```
 

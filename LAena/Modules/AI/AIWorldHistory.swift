@@ -78,6 +78,30 @@ private extension AIWorld {
         if old.day != day { compare("극중 날짜", "\(old.day)일차", "\(day)일차") }
         compare("극중 시간", old.localTime, localTime)
         compare("장소", old.place, place)
+        let people = Set((lives ?? [:]).keys).union((old.lives ?? [:]).keys)
+        for id in people.sorted(by: { $0.uuidString < $1.uuidString }) {
+            let a = old.life(id), b = life(id)
+            if a.together != b.together || a.awayPlace != b.awayPlace {
+                compare(name(id) + " · 위치", a.status(at: old, scene: true), b.status(at: self, scene: true))
+            }
+            compare(name(id) + " · 일과", a.routine.rawValue, b.routine.rawValue)
+            for key in AIStoryLife.Feeling.allCases where a[key] != b[key] {
+                values.append(.init(category: .relationship, label: name(id) + " · " + key.rawValue,
+                                    before: String(a[key]), after: String(b[key]), delta: b[key] - a[key]))
+            }
+        }
+        if plans != old.plans {
+            func label(_ plan: AIStoryPlan?) -> String {
+                guard let plan else { return "" }
+                return "\(name(plan.owner)) · \(plan.label) · \(plan.title)" + (plan.prompted ? " (반영함)" : "")
+            }
+            for plan in plans ?? [] {
+                compare("약속", label(old.plans?.first { $0.id == plan.id }), label(plan))
+            }
+            for plan in old.plans ?? [] where plans?.contains(where: { $0.id == plan.id }) != true {
+                compare("약속", label(plan), "")
+            }
+        }
         for id in Set(actors.keys).union(old.actors.keys).sorted(by: { $0.uuidString < $1.uuidString }) {
             let before = old.actors[id] ?? AIActorState()
             let after = actors[id] ?? AIActorState()

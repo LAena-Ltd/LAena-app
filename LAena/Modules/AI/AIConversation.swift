@@ -24,6 +24,7 @@ struct AIConversation: View {
     @State private var showSaves = false
     @State private var saveThrough: UUID?
     @State private var showWorld = false
+    @State private var lifeEditor: AIStoryLifeEditor.Page?
     @State private var showTime = false
     @State private var showNotes = true
     @State private var noteSheet = false
@@ -98,6 +99,9 @@ struct AIConversation: View {
         }
         .sheet(isPresented: $showWorld) {
             AIWorldEditor(room: room, people: people)
+        }
+        .sheet(item: $lifeEditor) { page in
+            AIStoryLifeEditor(room: room, people: people, page: page)
         }
         .sheet(isPresented: $showTime) {
             AIWorldEditor(room: room, people: people, clockOnly: true)
@@ -643,6 +647,8 @@ struct AIConversation: View {
                 case .time: showTime = true
                 case .history: showHistory = true
                 case .details: showWorld = true
+                case .life(let id): lifeEditor = .person(id)
+                case .plans: lifeEditor = .plans
                 case .saves: showSaves = true
                 case .members: showMembers = true
                 }
@@ -659,6 +665,18 @@ struct AIConversation: View {
         store.hideIdeas(room.id)
         text = line
         focused = true
+    }
+
+    private func reunite() {
+        var world = room.state
+        for p in people {
+            var life = world.life(p.id)
+            life.together = true
+            life.awayPlace = ""
+            world.setLife(life, for: p.id)
+        }
+        do { try store.editWorld(world, roomID: room.id) }
+        catch { store.alert = error.localizedDescription }
     }
 
     private func composer(showSceneTools: Bool) -> some View {
@@ -678,7 +696,14 @@ struct AIConversation: View {
                     Spacer()
                     Button("중지", systemImage: "stop.circle") { store.stop(room.id) }.font(.footnote)
                 }
-            } else if let last = room.lastContent, last.mine && !last.read {
+            } else if room.usesActions && room.audience.isEmpty {
+                HStack {
+                    Label("지금은 혼자예요. 입력한 내용은 나만 봐요.", systemImage: "person")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("다시 만나기") { reunite() }.frame(minHeight: 44)
+                }.font(.footnote)
+            } else if let last = room.lastContent, last.mine && !last.read && store.canResume(room) {
                 Button("다시 답장 받기", systemImage: "arrow.clockwise") { store.resume(room.id) }.font(.footnote)
             }
             if let ideas = store.ideas(for: room) {
@@ -848,7 +873,9 @@ private struct AIMessageRow: View {
     }
 
     private var receipt: some View {
-        Label(message.read ? "읽음" : "보냄", systemImage: message.read ? "checkmark.circle.fill" : "checkmark")
+        let alone = message.witnesses?.isEmpty == true
+        return Label(alone ? "나만 보기" : (message.read ? "읽음" : "보냄"),
+                     systemImage: alone ? "lock" : (message.read ? "checkmark.circle.fill" : "checkmark"))
             .font(.caption2).foregroundStyle(message.read ? AIChatStyle.author : Color.secondary)
     }
 

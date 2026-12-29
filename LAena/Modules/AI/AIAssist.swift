@@ -78,7 +78,9 @@ extension AIRoom {
                 || (mode == .roleplay && $0.membership == .invited)
         }
         var scene: [AIMessage] = []
-        for message in messages[(start.map { $0 + 1 } ?? 0)...cut] where message.membership == nil && message.outOfScene != true {
+        let shared = Set(members).subtracting(arrivals)
+        for message in messages[(start.map { $0 + 1 } ?? 0)...cut] where message.membership == nil &&
+            message.outOfScene != true && message.visible(to: shared) && message.witnesses?.isEmpty != true {
             if message.chapter == .unavailable {
                 // Gemini가 거절한 말은 요약 요청에도 다시 보내지 않는다.
                 while let last = scene.last, last.mine, !last.read { scene.removeLast() }
@@ -97,10 +99,11 @@ extension AIRoom {
             }
         }
         let before = worldAt(cut) ?? AIWorld()
+        let sharedPlace = members.allSatisfy { before.life($0).together } ? before.place : ""
         return AIRecapSource(cutID: messages[cut].id, members: Set(members).subtracting(arrivals), user: user, model: model,
                              previous: start.flatMap { messages[$0].recap?.text } ?? "",
                              scene: start == nil ? romance?.scene ?? "" : "", relationship: romance?.relationship ?? "",
-                             storyDay: usesStoryTime ? before.day : nil, time: before.localTime, place: before.place,
+                             storyDay: usesStoryTime ? before.day : nil, time: before.localTime, place: sharedPlace,
                              notes: Array(notes.suffix(12)), messages: Array(scene.suffix(120)))
     }
 }

@@ -66,6 +66,18 @@ struct AIMemory: Identifiable, Codable, Sendable {
     var edited = false
     var retired = false
     var unselected: Bool?
+
+    // 보관과 회상에 같은 기준을 쓴다. 직접 고친 메모와 호감도 이력은 자동 정리하지 않는다.
+    var importance: Int {
+        if edited { return 18 }
+        switch kind {
+        case .relationship: return 9 + min(3, abs(affinity))
+        case .promise: return 8
+        case .preference: return 6
+        case .event:
+            return ["처음", "기념일", "졸업", "합격", "이사", "기억해", "첫 만남", "고백"].contains(where: text.contains) ? 9 : 1
+        }
+    }
 }
 
 /// Gemini에 보내는 회상에는 내부 UUID나 다른 방의 원문, 첨부 파일을 싣지 않는다.
@@ -112,12 +124,18 @@ struct AIMemoryBook: Codable, Sendable {
         // 새 일반 기억을 위해 호감도 변화를 삭제하면 대화 중 점수가 갑자기 바뀐다.
         let affinity = note.kind == .relationship ? min(3, max(-3, note.affinity)) : 0
         let owned = items.indices.filter { items[$0].owner == owner && items[$0].affinity == 0 }
+        let entry = AIMemory(owner: owner, roomID: room.id, witnesses: witnesses, date: date, kind: note.kind,
+                             text: text, affinity: affinity)
         if affinity == 0, owned.count >= Self.capacity {
-            guard let oldest = owned.first(where: { !items[$0].edited }) else { return }
-            items.remove(at: oldest)
+            func priority(_ i: Int) -> Int {
+                items[i].retired || items[i].unselected == true ? 0 : items[i].importance
+            }
+            guard let index = owned.filter({ !items[$0].edited }).min(by: {
+                (priority($0), items[$0].date) < (priority($1), items[$1].date)
+            }), priority(index) <= entry.importance else { return }
+            items.remove(at: index)
         }
-        items.append(AIMemory(owner: owner, roomID: room.id, witnesses: witnesses, date: date, kind: note.kind,
-                              text: text, affinity: affinity))
+        items.append(entry)
     }
 
     mutating func removeOwner(_ id: UUID) {
@@ -133,7 +151,7 @@ struct AIMemoryBook: Codable, Sendable {
         // 공개된 사건과 약속은 침묵한 멤버도 들었다. 개인 관계를 다른 캐릭터에게 복사하지 않는다.
         let shared = first && (personal?.kind == .event || personal?.kind == .promise)
         if first {
-            let pending = turn.messages.reversed().prefix { $0.mine && !$0.read }
+            let pending = turn.currentMessages.reversed().prefix { $0.mine && !$0.read }
             for message in pending.reversed() where message.photo == nil {
                 guard let audience = message.memoryOwners, let quote = AIMemoryNote.excerpt(message.text) else { continue }
                 for owner in active.intersection(audience) {
@@ -212,8 +230,8 @@ struct AIMemoryBook: Codable, Sendable {
         return AIMemoryContext.affinity(items.filter { $0.owner == owner && counted.contains($0.id) })
     }
 
-    func visibleIDs(in room: AIRoom, rooms: [AIRoom]) -> Set<UUID> {
-        let audience = Set(room.members)
+    func visibleIDs(in room: AIRoom, rooms: [AIRoom], audience: Set<UUID>? = nil) -> Set<UUID> {
+        let audience = audience ?? Set(room.members)
         let sources = Set(rooms.filter { $0.memoryEnabled != false }.map(\.id)).subtracting(room.excludedMemoryRooms ?? [])
         let branches = Set(rooms.filter { $0.inheritedMemories != nil }.map(\.id))
         return Set(items.compactMap { item in
@@ -231,7 +249,7 @@ struct AIMemoryBook: Codable, Sendable {
         var result = AIMemoryContext(owners: active)
         result.paused = Set(turn.members.map(\.id)).subtracting(active)
         guard !active.isEmpty else { return result }
-        let visible = visibleIDs(in: room, rooms: rooms)
+        let visible = visibleIDs(in: room, rooms: rooms, audience: room.audience)
         let scores = affinityIDs(in: room, rooms: rooms)
         let mismatched = Set(room.messages.lazy.filter { $0.outOfScene == true }.flatMap { $0.replyMemoryIDs ?? [] })
         // 저장 시점의 메시지와 연결되는 기억만 이 이야기의 날짜에 배치한다.
@@ -244,12 +262,15 @@ struct AIMemoryBook: Codable, Sendable {
             }
         }
         let topics = Self.keywords(String((turn.messages.last?.text ?? "").prefix(500)))
-        let pending = turn.messages.reversed().prefix { $0.mine && !$0.read }
+        let pending = turn.currentMessages.reversed().prefix { $0.mine && !$0.read }
         let candidates = turn.speakers.filter { active.contains($0.id) }
         result.collecting = !candidates.isEmpty && !pending.isEmpty && pending.allSatisfy {
             $0.photo == nil && AIMemoryNote.eligible($0.text) && $0.memoryOwners == active
         }
-        var remaining = 24
+        let maximum = turn.usesStoryTime ? 6 : 24
+        var remaining = maximum
+        var textBudget = turn.usesStoryTime ? 420 : 4800
+        var sharedFacts = Set<String>()
         for speaker in candidates {
             // 그룹은 한 요청을 공유한다. 모든 참여자가 들은 기억만 그룹에 넣는다. @호명도 마찬가지다.
             let available = items.filter {
@@ -260,14 +281,24 @@ struct AIMemoryBook: Codable, Sendable {
             var ranked: [(AIMemory, Int)] = []
             for (index, item) in available.reversed().enumerated() {
                 let overlap = topics.isEmpty ? 0 : min(6, Self.keywords(item.text).intersection(topics).count)
-                var score = overlap * 5 + max(0, 8 - index)
-                if item.edited { score += 5 }
-                if item.kind == .promise || item.kind == .relationship { score += 2 }
+                var score = overlap * 6 + max(0, 6 - index) + item.importance
+                if turn.usesStoryTime, item.kind == .promise, let recorded = moments[item.id], recorded.day < turn.world.day - 1 {
+                    score -= 7
+                }
                 ranked.append((item, score))
             }
             ranked.sort { $0.1 == $1.1 ? $0.0.date > $1.0.date : $0.1 > $1.1 }
-            let limit = min(8, remaining, max(1, 24 / candidates.count))
-            let facts = ranked.prefix(limit).map { $0.0 }.sorted { $0.date < $1.date }.map { item in
+            let limit = min(turn.usesStoryTime ? 4 : 8, remaining, max(1, maximum / candidates.count))
+            var chosen: [AIMemory] = []
+            for (item, _) in ranked {
+                if chosen.count >= limit { break }
+                guard item.text.count <= textBudget else { continue }
+                if turn.usesStoryTime && item.witnesses.count > 1 && (item.kind == .promise || item.kind == .event),
+                   !sharedFacts.insert(item.text).inserted { continue }
+                chosen.append(item)
+                textBudget -= item.text.count
+            }
+            let facts = chosen.sorted { $0.date < $1.date }.map { item in
                 let when = moments[item.id]?.relativeStamp(to: turn.world.day) ?? "과거 기억 · 시점 미상"
                 return AIMemoryContext.Fact(date: turn.usesStoryTime ? nil : item.date.ISO8601Format(),
                                             when: turn.usesStoryTime ? when : nil,

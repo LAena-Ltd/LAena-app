@@ -422,6 +422,12 @@ final class AIChatStore {
         for arriving in after.subtracting(before) {
             guard let departure = room.messages.lastIndex(where: { $0.membership == .left && $0.memberID == arriving }),
                   let atDeparture = room.worldAt(departure) else { continue }
+            if var life = atDeparture.lives?[arriving] {
+                life.together = true
+                life.awayPlace = ""
+                if room.world == nil { room.world = AIWorld() }
+                room.world?.setLife(life, for: arriving)
+            }
             for bond in atDeparture.bonds where (bond.source == arriving || bond.target == arriving)
                 && after.contains(bond.source) && after.contains(bond.target) {
                 if room.world == nil { room.world = AIWorld() }
@@ -624,16 +630,27 @@ final class AIChatStore {
             world.moveClock(move)
             updated.world = world
         }
-        if updated.usesActions, message.mine, let place = AIStoryClock.arrival(in: message.text) {
-            var world = updated.state
-            world.arrive(at: place)
-            updated.world = world
+        if updated.usesActions {
+            if message.mine || message.chapter == .transition {
+                var world = updated.state
+                world.applyPresence(message.text, members: members(updated))
+                if let place = AIStoryClock.arrival(in: message.text) {
+                    let destination = place.replacingOccurrences(of: #"^(혼자|함께|같이)\s+"#, with: "", options: .regularExpression)
+                    world.arrive(at: destination)
+                }
+                if world != updated.state { updated.world = world }
+            }
+            let audience = updated.audience
+            if audience.count < updated.members.count {
+                message.witnesses = audience
+                message.memoryOwners?.formIntersection(audience)
+            }
         }
         message.worldAfter = updated.world
         if let turn, let author = message.author, let reply {
             let before = updated.state
             var world = before
-            world.apply(reply.change, by: author, turn: turn)
+            world.applyStoryReply(reply, turn: turn, first: first)
             if turn.usesStoryTime || turn.isGroup {
                 updated.world = world
                 message.worldAfter = world
@@ -642,16 +659,17 @@ final class AIChatStore {
             next.memory?.record(turn, in: updated, author: author, note: reply.note, first: first, date: message.date)
             let fresh = next.memory?.items.filter { !existing.contains($0.id) } ?? []
             message.replyMemoryIDs = Set(fresh.map(\.id))
-            let pending = Set(turn.messages.reversed().prefix { $0.mine && !$0.read }.map(\.id))
+            let pending = Set(turn.currentMessages.reversed().prefix { $0.mine && !$0.read }.map(\.id))
             let selected = AIAnswerVersion(text: message.text, references: message.references, world: world, memories: fresh)
             updated.choices = AIAnswerChoices(messageID: message.id, before: before, unread: first ? pending : [], versions: [selected])
         }
-        if message.author != nil {
+        if message.author != nil, let turn {
             // Gemini가 해당 맥락을 받고 실제로 답한 뒤에만 읽음으로 바꾼다.
+            let received = Set(turn.currentMessages.map(\.id))
             for j in updated.messages.indices.reversed() {
                 if updated.messages[j].membership != nil { continue }
                 if !updated.messages[j].mine || updated.messages[j].read { break }
-                updated.messages[j].read = true
+                if received.contains(updated.messages[j].id) { updated.messages[j].read = true }
             }
         }
         updated.messages.append(message)
@@ -685,10 +703,17 @@ final class AIChatStore {
     }
 
     func canResume(_ room: AIRoom) -> Bool {
+        guard !room.audience.isEmpty else { return false }
         guard let last = room.lastContent else { return true }
+        guard last.visible(to: room.audience) else { return false }
         if last.chapter?.isCut == true { return true }
-        if last.mine { return !last.read }
-        return members(room).count > 1
+        if last.mine {
+            if last.read { return false }
+            if !room.usesActions || room.audience.count == room.members.count { return true }
+            let called = last.addressed(in: members(room))
+            return called.isEmpty || called.contains { room.audience.contains($0.id) }
+        }
+        return members(room).contains { room.audience.contains($0.id) && $0.id != last.author }
     }
 
     func resume(_ id: UUID) {
@@ -737,7 +762,8 @@ final class AIChatStore {
 
     /// 상대의 말이나 새 장면에 이어 내가 말할 차례일 때만 추천한다.
     func canSuggest(_ room: AIRoom) -> Bool {
-        guard typing[room.id] == nil, let last = room.lastContent else { return false }
+        guard typing[room.id] == nil, !room.audience.isEmpty, let last = room.lastContent,
+              last.visible(to: room.audience) else { return false }
         return last.author != nil || last.chapter?.isCut == true
     }
 
@@ -995,7 +1021,7 @@ extension AIChatStore {
             throw ValidationError("기존 후보와 같은 답변이 왔어요. 원래 답변을 유지했어요.")
         }
         var world = base.state
-        world.apply(reply.change, by: reply.profile.id, turn: turn)
+        world.applyStoryReply(reply, turn: turn, first: !existing.unread.isEmpty)
         var book = prior
         let ids = Set(book.items.map(\.id))
         book.record(turn, in: base, author: reply.profile.id, note: reply.note, first: !existing.unread.isEmpty, date: Date())
@@ -1066,13 +1092,23 @@ extension AIChatStore {
     func checkContact(now: Date = Date(), calendar: Calendar = .current) -> UUID? {
         guard jobs.isEmpty, (8..<23).contains(calendar.component(.hour, from: now)) else { return nil }
         let today = (archive.contactHistory ?? []).filter { calendar.isDate($0, inSameDayAs: now) }
+        func senders(_ room: AIRoom) -> [AIProfile] {
+            let audience = room.audience
+            return members(room).filter {
+                guard audience.contains($0.id), !$0.handle.isEmpty, !room.isGroup || $0.id != room.lastContent?.author else { return false }
+                return !room.usesStoryTime || !room.state.life($0.id).sleeping(at: room.state)
+            }
+        }
         guard today.count < 3, now.timeIntervalSince(today.last ?? .distantPast) >= 300,
-              let room = rooms.first(where: { $0.dueForContact(at: now) }),
+              let room = rooms.first(where: { $0.dueForContact(at: now) && !senders($0).isEmpty }),
               let i = archive.rooms.firstIndex(where: { $0.id == room.id }),
               let key = readKey(), !key.isEmpty else { return nil }
-        let available = members(room).filter { !$0.handle.isEmpty && (!room.isGroup || $0.id != room.lastContent?.author) }
+        let available = senders(room)
+        let due = room.usesStoryTime ? room.state.schedule.first { plan in
+            plan.due(in: room.state) && plan.audience.isSuperset(of: room.audience) && available.contains { $0.id == plan.owner }
+        } : nil
         let pool = available.flatMap { Array(repeating: $0.id, count: ($0.initiative ?? .normal).weight) }
-        guard let sender = pool.randomElement() else { return nil }
+        guard let sender = due?.owner ?? pool.randomElement() else { return nil }
         var next = archive
         next.contactHistory = today + [now]
         next.rooms[i].contactAttempt = now

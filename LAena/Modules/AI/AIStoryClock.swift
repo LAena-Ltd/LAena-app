@@ -98,6 +98,12 @@ enum AIStoryClock {
         return "\(h < 12 ? "오전" : "오후") \(h % 12 == 0 ? 12 : h % 12):" + String(format: "%02d", minutes % 60)
     }
 
+    static func appointmentMinutes(in text: String) -> Int? {
+        let pattern = "(?:" + clock + "|정오|자정)" + #"(?!간)"#
+        guard let label = captures(pattern, in: text)?.first else { return nil }
+        return minutes(label)
+    }
+
     // 괄호 안에서 시간 지문과 행동이 쉼표 없이 이어지는 경우에도 첫 시간만 이동한다.
     private static func actionAfterDay(_ text: String) -> (cue: String, action: String)? {
         let pattern = #"^[\(（\[\*【]\s*("# + day + #"(?:\s*(?:"# + clock + "|" + period +

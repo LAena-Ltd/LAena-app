@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum AIStoryPage { case time, details, members, history, saves }
+enum AIStoryPage { case time, details, members, history, saves, life(UUID), plans }
 
 /// 스토리의 곁에 두는 읽기 패널. 좁은 창에서는 같은 내용을 시트로 연다.
 struct AIStoryNotes<UndoMenu: View>: View {
@@ -63,13 +63,15 @@ struct AIStoryNotes<UndoMenu: View>: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("등장인물").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                         ForEach(people) { person in
-                            Button { choose(.details) } label: {
+                            Button { choose(.life(person.id)) } label: {
                                 HStack(spacing: 10) {
                                     AIAvatar(profile: person, size: 38)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(person.name).font(.subheadline.weight(.semibold))
                                         let score = store.memory.affinity(for: person.id, in: room, rooms: store.archive.rooms)
-                                        Text("호감도 \(score) / 100").font(.caption).foregroundStyle(.secondary)
+                                        let life = room.state.life(person.id)
+                                        Text("호감도 \(score) · \(life.status(at: room.state, scene: room.usesActions))")
+                                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                                     }
                                     Spacer()
                                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
@@ -77,11 +79,22 @@ struct AIStoryNotes<UndoMenu: View>: View {
                             }.buttonStyle(.plain)
                         }
                     }
-                    let notes = promises
-                    if !notes.isEmpty {
-                        Divider()
-                        Text("기억한 약속").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        ForEach(notes, id: \.self) { Text($0).font(.subheadline).lineSpacing(3) }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        row("약속과 일정", "calendar", .plans)
+                        let upcoming = room.state.schedule.filter { !$0.prompted && $0.day >= room.state.day }
+                        ForEach(upcoming.prefix(2)) { plan in
+                            Button { choose(.plans) } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(plan.label + " · " + (store.profile(plan.owner)?.name ?? ""))
+                                        .font(.caption).foregroundStyle(plan.due(in: room.state) ? Color.accentColor : .secondary)
+                                    Text(plan.title).lineLimit(2).multilineTextAlignment(.leading)
+                                }.frame(minHeight: 44)
+                            }.buttonStyle(.plain)
+                        }
+                        if room.state.schedule.isEmpty {
+                            ForEach(promises, id: \.self) { Text($0).font(.subheadline).lineSpacing(3) }
+                        }
                     }
                     Divider()
                     VStack(spacing: 0) {

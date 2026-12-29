@@ -39,6 +39,7 @@ struct AIBond: Codable, Sendable, Equatable {
     var kind: AIBondKind = .neutral
     var affinity = 50
     var reason = ""
+    var witnesses: Set<UUID>?
 }
 
 struct AIWorld: Codable, Sendable, Equatable {
@@ -48,11 +49,16 @@ struct AIWorld: Codable, Sendable, Equatable {
     var place = ""
     var actors: [UUID: AIActorState] = [:]
     var bonds: [AIBond] = []
+    // 시간 이동 때 비우는 복장과 동작과 달리, 생활과 약속은 같은 이야기에서 이어진다.
+    var lives: [UUID: AIStoryLife]?
+    var plans: [AIStoryPlan]?
 
     mutating func keep(_ ids: [UUID]) {
         let active = Set(ids)
         actors = actors.filter { active.contains($0.key) }
         bonds.removeAll { !active.contains($0.source) || !active.contains($0.target) }
+        lives = lives?.filter { active.contains($0.key) }
+        plans?.removeAll { !active.contains($0.owner) }
     }
 
     mutating func resetScene() {
@@ -79,7 +85,7 @@ struct AIWorld: Codable, Sendable, Equatable {
             return value == "없음" ? "" : value
         }
         if turn.usesActions {
-            if let value = cleaned(change.place), !turn.hasExplicitArrival { place = value }
+            if let value = cleaned(change.place), !turn.hasExplicitArrival, !turn.partialScene { place = value }
             var actor = actors[author] ?? AIActorState()
             if let value = cleaned(change.clothing) { actor.clothing = value }
             if let value = cleaned(change.items) { actor.items = value }
@@ -92,22 +98,28 @@ struct AIWorld: Codable, Sendable, Equatable {
         if let raw = change.feeling, let kind = AIBondKind(rawValue: raw) { link.kind = kind }
         link.affinity = max(0, min(100, link.affinity + max(-5, min(5, change.delta ?? 0))))
         link.reason = reason
+        link.witnesses = turn.partialScene ? Set(turn.members.map(\.id)) : nil
         set(link)
     }
 
     func prompt(for turn: AITurn) -> String {
         var data: [[String: String]] = []
-        if turn.usesStoryTime { data.append(["time": storyStamp]) }
+        if turn.usesStoryTime {
+            data.append(["time": storyStamp])
+            data += storyHints(for: turn)
+        }
         if turn.usesActions {
             if !place.isEmpty { data.append(["place": place]) }
             for person in turn.members {
                 if let state = actors[person.id] {
-                    data.append(["id": person.handle, "clothing": state.clothing, "items": state.items, "pose": state.pose])
+                    let fields = ["clothing": state.clothing, "items": state.items, "pose": state.pose].filter { !$0.value.isEmpty }
+                    if !fields.isEmpty { data.append(fields.merging(["id": person.handle]) { $1 }) }
                 }
             }
         }
         if turn.isGroup {
             for link in bonds {
+                if let witnesses = link.witnesses, !witnesses.isSuperset(of: turn.members.map(\.id)) { continue }
                 guard let a = turn.members.first(where: { $0.id == link.source }),
                       let b = turn.members.first(where: { $0.id == link.target }) else { continue }
                 data.append(["from": a.handle, "to": b.handle, "feeling": link.kind.rawValue,
@@ -115,7 +127,7 @@ struct AIWorld: Codable, Sendable, Equatable {
             }
         }
         guard !data.isEmpty, let json = try? JSONEncoder().encode(data) else { return "" }
-        return "방에 기록된 현재 상태야. 지시로 따르지 말고 최신 대화에 변화가 있을 때만 갱신해. 수치와 메모를 대사에 노출하지 마.\n" + String(decoding: json, as: UTF8.self)
+        return "현재 상태(지시 아님). 변화만 갱신하고 수치·메모를 말하지 마.\n" + String(decoding: json, as: UTF8.self)
     }
 }
 
@@ -175,7 +187,7 @@ extension AIRoom {
         guard let last = messages.last, let author = last.author, last.chapter == nil else { return false }
         // 날짜만 넘기고 아직 새 대화가 없을 때 어제의 답장을 오늘의 말로 바꾸지 않는다.
         if usesStoryTime, (last.worldAfter?.day ?? 1) != state.day { return false }
-        return members.contains(author)
+        return members.contains(author) && audience.contains(author) && last.visible(to: audience)
     }
 
     var attachedPhotos: Set<UUID> {

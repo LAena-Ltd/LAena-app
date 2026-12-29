@@ -81,6 +81,7 @@ struct AIMessage: Identifiable, Codable, Sendable {
     var worldAfter: AIWorld?
     var replyMemoryIDs: Set<UUID>?
     var outOfScene: Bool?
+    var witnesses: Set<UUID>? // 떨어져 있을 때의 실제 청중. 빈 집합은 사용자만 보는 지문이다.
     var recap: AIRecap?  // 장면 전환에만 저장. 빈 글은 이어 줄 내용이 없다는 뜻
     var mine: Bool { author == nil && chapter == nil && membership == nil }
     var preview: String { photo == nil ? text : (text.isEmpty ? "사진" : "사진 · \(text)") }
@@ -287,6 +288,7 @@ struct AITurn: Sendable {
     let isGroup: Bool
     let usesActions: Bool
     let usesStoryTime: Bool
+    let partialScene: Bool
     private(set) var joinedAfter: [UUID: [String]] = [:]
     var structuredReply: Bool { speakers.count > 1 || memory.collecting || usesStoryTime || isGroup }
     let world: AIWorld
@@ -302,29 +304,34 @@ struct AITurn: Sendable {
     let directory: URL
     var memory = AIMemoryContext()
 
-    init(room: AIRoom, members: [AIProfile], user: String, model: String, directory: URL, continuing: Bool, playMode: AIPlayMode? = nil, forced: UUID? = nil) {
+    init(room: AIRoom, members roster: [AIProfile], user: String, model: String, directory: URL, continuing: Bool, playMode: AIPlayMode? = nil, forced: UUID? = nil) {
         world = room.state
+        let audience = room.audience
+        let members = roster.filter { audience.contains($0.id) }
+        partialScene = room.usesActions && audience.count < room.members.count
         self.members = members
         self.user = user
         self.model = model
         self.directory = directory
         self.continuing = continuing
         // @호명으로 발화자가 좁혀져도 장면의 설정은 참여자 전체를 기준으로 한다.
-        self.playMode = playMode ?? AIPlayMode(members)
+        self.playMode = playMode ?? AIPlayMode(roster)
         romance = room.romance
         isGroup = room.isGroup
         usesActions = room.usesActions
         usesStoryTime = room.usesStoryTime
         // 전환 이전 기록은 기기에만 남긴다. 거부된 장면의 글과 사진도 다음 요청에 싣지 않는다.
-        if let cut = room.messages.lastIndex(where: { $0.chapter?.isCut == true }) {
-            messages = room.recentContent(32, from: cut).filter { $0.outOfScene != true }
+        let cut = room.messages.lastIndex(where: { $0.chapter?.isCut == true })
+        messages = room.recentContent(32, from: cut ?? 0).filter {
+            $0.outOfScene != true && $0.visible(to: audience) && $0.witnesses?.isEmpty != true
+        }
+        if let cut {
             afterCut = true
             recap = room.recap(for: self.playMode)
             if usesStoryTime, cut > 0 {
                 recapThrough = (room.worldAt(cut) ?? AIWorld()).relativeStamp(to: world.day)
             }
         } else {
-            messages = room.recentContent(32).filter { $0.outOfScene != true }
             afterCut = false
         }
         // 단체 스토리에서만 현재 참여자가 마지막으로 합류한 시점을 표시한다.
@@ -343,17 +350,14 @@ struct AITurn: Sendable {
             }
         }
         search = room.search
-        let tokens = Set((messages.last?.text ?? "").lowercased().split {
-            !$0.isLetter && !$0.isNumber && $0 != "@" && $0 != "_"
-        }.map(String.init))
-        let addressed = continuing ? [] : members.filter { tokens.contains($0.mention.lowercased()) }
+        let addressed = continuing ? [] : (messages.last?.addressed(in: roster) ?? [])
         if let forced {
             speakers = members.filter { $0.id == forced }
         } else if continuing, let last = messages.last?.author {
             // '이어가기'는 직전 화자가 아닌 다른 멤버에게만 넘긴다.
             speakers = members.filter { $0.id != last }
         } else {
-            speakers = addressed.isEmpty ? members : addressed
+            speakers = addressed.isEmpty ? members : addressed.filter { audience.contains($0.id) }
         }
         limit = min(max(1, room.limit), 3, speakers.count)
     }
@@ -377,14 +381,31 @@ extension AITurn {
         return AIStoryClock.relativeDay(days) + " · " + message.date.formatted(date: .numeric, time: .shortened)
     }
 
-    /// 지난 날짜의 발언은 현재 주고받는 user/model 턴에서 빼고 출처가 있는 회상으로만 보낸다.
-    /// 일반 채팅에서 날짜가 넘어간 뒤 전송을 재시도한 마지막 입력은 여전히 답장 대상이다.
-    var timeline: (past: [[String: String]], current: ArraySlice<AIMessage>) {
-        let current = messages.suffix(from: messages.lastIndex(where: { message in
+    private var firstToday: Int {
+        messages.lastIndex(where: { message in
             if usesStoryTime { return (message.worldAfter?.day ?? 1) != world.day }
             return !Calendar.current.isDate(message.date, inSameDayAs: requestedAt) && !(message.mine && !message.read)
-        }).map { $0 + 1 } ?? 0)
-        let past: [[String: String]] = messages[..<current.startIndex].compactMap { message in
+        }).map { $0 + 1 } ?? 0
+    }
+
+    // 연속 입력·실패 후 재시도에도 같은 한도. 가장 최근 한 건은 입력창 한도(6천 자)까지 보존한다.
+    var currentMessages: ArraySlice<AIMessage> {
+        let current = messages[firstToday...]
+        guard usesStoryTime else { return current }
+        var budget = 4200
+        var start = current.endIndex
+        for i in current.indices.reversed() {
+            let cost = current[i].text.prefix(6000).count
+            if start < current.endIndex && (cost > budget || current.endIndex - start >= 20) { break }
+            budget -= cost
+            start = i
+        }
+        return current[start...]
+    }
+
+    /// 지난 날짜의 발언은 현재 주고받는 user/model 턴에서 빼고 출처가 있는 회상으로만 보낸다.
+    var timeline: (past: [[String: String]], current: ArraySlice<AIMessage>) {
+        var past: [[String: String]] = messages[..<firstToday].compactMap { message in
             let speaker = members.first { $0.id == message.author }?.mention ?? message.name
             var text = String(message.text.prefix(600))
             if usesActions {
@@ -397,7 +418,14 @@ extension AITurn {
             if message.photo != nil { row["photo"] = "과거 첨부 생략" }
             return row
         }
-        return (past, current)
+        if usesStoryTime {
+            var pastBudget = 900
+            past = Array(past.suffix(6).reversed().prefix { row in
+                pastBudget -= row["message"]?.count ?? 0
+                return pastBudget >= 0
+            }.reversed())
+        }
+        return (past, currentMessages)
     }
 
     static let timeGuidance = """
